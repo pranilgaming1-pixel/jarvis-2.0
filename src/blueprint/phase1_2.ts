@@ -243,7 +243,7 @@ jobs:
           mkdir -p assets/models/vad assets/models/kws assets/models/asr assets/models/tts/espeak-ng-data
           for f in android/app/build.gradle android/app/build.gradle.kts; do
             if [ -f "$f" ]; then
-              sed -i -E 's/com\.jarvis\.jarvis_app/com.jarvis.app/g; s/minSdkVersion[[:space:]]+(flutter\.minSdkVersion|[0-9]+)/minSdkVersion 24/g; s/minSdk[[:space:]]*=[[:space:]]*(flutter\.minSdkVersion|[0-9]+)/minSdk = 24/g; s/compileSdkVersion[[:space:]]+(flutter\.compileSdkVersion|[0-9]+)/compileSdkVersion 35/g; s/compileSdk[[:space:]]*=[[:space:]]*(flutter\.compileSdkVersion|[0-9]+)/compileSdk = 35/g' "$f"
+              sed -i -E 's/com\\.jarvis\\.jarvis_app/com.jarvis.app/g; s/minSdkVersion[[:space:]]+(flutter\\.minSdkVersion|[0-9]+)/minSdkVersion 24/g; s/minSdk[[:space:]]*=[[:space:]]*(flutter\\.minSdkVersion|[0-9]+)/minSdk = 24/g; s/compileSdkVersion[[:space:]]+(flutter\\.compileSdkVersion|[0-9]+)/compileSdkVersion 35/g; s/compileSdk[[:space:]]*=[[:space:]]*(flutter\\.compileSdkVersion|[0-9]+)/compileSdk = 35/g' "$f"
             fi
           done
 
@@ -256,14 +256,12 @@ jobs:
 
           # 1. Silero VAD
           if [ ! -s assets/models/vad/silero_vad.onnx ]; then
-            curl -fsSL -o assets/models/vad/silero_vad.onnx \
-              "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx"
+            curl -fsSL -o assets/models/vad/silero_vad.onnx "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx"
           fi
 
           # 2. KWS (Zipformer GigaSpeech 3.3M + @jarvis tokens)
           if [ ! -s assets/models/kws/encoder.int8.onnx ] || [ ! -s assets/models/kws/decoder.int8.onnx ] || [ ! -s assets/models/kws/joiner.int8.onnx ] || [ ! -s assets/models/kws/tokens.txt ]; then
-            curl -fsSL -o "$TMP_DIR/kws.tar.bz2" \
-              "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2"
+            curl -fsSL -o "$TMP_DIR/kws.tar.bz2" "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2"
             tar -xjf "$TMP_DIR/kws.tar.bz2" -C "$TMP_DIR"
             KWS_DIR=$(find "$TMP_DIR" -maxdepth 1 -type d -name "*kws-zipformer*" | head -n 1)
             cp "$(find "$KWS_DIR" -maxdepth 1 -name 'encoder-*.int8.onnx' | head -n 1)" assets/models/kws/encoder.int8.onnx
@@ -271,38 +269,35 @@ jobs:
             cp "$(find "$KWS_DIR" -maxdepth 1 -name 'joiner-*.int8.onnx' | head -n 1)" assets/models/kws/joiner.int8.onnx
             cp "$KWS_DIR/tokens.txt" assets/models/kws/tokens.txt
             if [ ! -s assets/models/kws/keywords.txt ]; then
-              BPE_FILE="$KWS_DIR/bpe.model" python3 - << 'PY'
-import os
-valid_tokens = set()
-with open("assets/models/kws/tokens.txt", "r", encoding="utf-8") as fh:
-    for line in fh:
-        parts = line.strip().split()
-        if parts:
-            valid_tokens.add(parts[0])
-
-lines = []
-bpe_file = os.environ.get("BPE_FILE", "")
-if bpe_file and os.path.exists(bpe_file):
-    try:
-        import sentencepiece as spm
-        sp = spm.SentencePieceProcessor()
-        sp.load(bpe_file)
-        for phrase in ("JARVIS", "HEY JARVIS"):
-            pieces = sp.encode(phrase, out_type=str)
-            if pieces and all(tok in valid_tokens for tok in pieces):
-                lines.append(" ".join(pieces) + " @jarvis")
-    except Exception:
-        pass
-
-if not lines:
-    fallback = ["▁J", "AR", "V", "IS"]
-    if all(tok in valid_tokens for tok in fallback):
-        lines.append(" ".join(fallback) + " @jarvis")
-
-if lines:
-    with open("assets/models/kws/keywords.txt", "w", encoding="utf-8") as out:
-        out.write("\\n".join(lines) + "\\n")
-PY
+              BPE_FILE="$KWS_DIR/bpe.model" python3 -c 'import textwrap; exec(textwrap.dedent(r"""
+                import os
+                valid_tokens = set()
+                with open("assets/models/kws/tokens.txt", "r", encoding="utf-8") as fh:
+                    for line in fh:
+                        parts = line.strip().split()
+                        if parts:
+                            valid_tokens.add(parts[0])
+                lines = []
+                bpe_file = os.environ.get("BPE_FILE", "")
+                if bpe_file and os.path.exists(bpe_file):
+                    try:
+                        import sentencepiece as spm
+                        sp = spm.SentencePieceProcessor()
+                        sp.load(bpe_file)
+                        for phrase in ("JARVIS", "HEY JARVIS"):
+                            pieces = sp.encode(phrase, out_type=str)
+                            if pieces and all(tok in valid_tokens for tok in pieces):
+                                lines.append(" ".join(pieces) + " @jarvis")
+                    except Exception:
+                        pass
+                if not lines:
+                    fallback = ["▁J", "AR", "V", "IS"]
+                    if all(tok in valid_tokens for tok in fallback):
+                        lines.append(" ".join(fallback) + " @jarvis")
+                if lines:
+                    with open("assets/models/kws/keywords.txt", "w", encoding="utf-8") as out:
+                        out.write("\\n".join(lines) + "\\n")
+                """))'
               if [ ! -s assets/models/kws/keywords.txt ] && [ -f "$KWS_DIR/keywords.txt" ]; then
                 cp "$KWS_DIR/keywords.txt" assets/models/kws/keywords.txt
               fi
@@ -311,8 +306,7 @@ PY
 
           # 3. Offline ASR (Whisper tiny.en int8; no joiner.int8.onnx triggers Whisper mode)
           if [ ! -s assets/models/asr/encoder.int8.onnx ] || [ ! -s assets/models/asr/decoder.int8.onnx ] || [ ! -s assets/models/asr/tokens.txt ]; then
-            curl -fsSL -o "$TMP_DIR/asr.tar.bz2" \
-              "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.en.tar.bz2"
+            curl -fsSL -o "$TMP_DIR/asr.tar.bz2" "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.en.tar.bz2"
             tar -xjf "$TMP_DIR/asr.tar.bz2" -C "$TMP_DIR"
             ASR_DIR=$(find "$TMP_DIR" -maxdepth 1 -type d -name "*whisper-tiny*" | head -n 1)
             cp "$(find "$ASR_DIR" -maxdepth 1 -name '*encoder.int8.onnx' | head -n 1)" assets/models/asr/encoder.int8.onnx
@@ -322,8 +316,7 @@ PY
 
           # 4. Offline TTS (Piper VITS en_US lessac-medium + espeak-ng-data)
           if [ ! -s assets/models/tts/model.onnx ] || [ ! -s assets/models/tts/tokens.txt ] || [ -z "$(ls -A assets/models/tts/espeak-ng-data 2>/dev/null)" ]; then
-            curl -fsSL -o "$TMP_DIR/tts.tar.bz2" \
-              "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-lessac-medium.tar.bz2"
+            curl -fsSL -o "$TMP_DIR/tts.tar.bz2" "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-lessac-medium.tar.bz2"
             tar -xjf "$TMP_DIR/tts.tar.bz2" -C "$TMP_DIR"
             TTS_DIR=$(find "$TMP_DIR" -maxdepth 1 -type d -name "*vits-piper*" | head -n 1)
             cp "$(find "$TTS_DIR" -maxdepth 1 -name '*.onnx' | head -n 1)" assets/models/tts/model.onnx

@@ -415,5 +415,10 @@ test('all Dart and Kotlin files preserve regex escapes and pass compile-safety i
   )!;
   assert.ok(notifListener.content.includes('Build.VERSION.SDK_INT >= Build.VERSION_CODES.O'));
   assert.ok(notifListener.content.includes('SimpleDateFormat'));
+
+  // Validate build-apk.yml has no column-0 heredoc breaking YAML run: | block scalar
+  const ci = ALL_BLUEPRINT_FILES.find((f) => f.path === '.github/workflows/build-apk.yml')!;
+  assert.equal(/\nimport os\b/.test(ci.content), false, 'Unindented Python heredoc breaks YAML block scalar');
+  assert.ok(ci.content.includes('textwrap.dedent') || ci.content.includes('python3 -c'));
 });
 
