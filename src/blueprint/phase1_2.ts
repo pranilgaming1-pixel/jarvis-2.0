@@ -205,6 +205,8 @@ with exact missing filenames if anything is absent.
 on:
   push:
     branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
@@ -234,10 +236,11 @@ jobs:
           if [ ! -f android/gradlew ]; then
             flutter create --org com.jarvis --project-name jarvis_app .
           fi
+          rm -rf android/app/src/main/kotlin/com/jarvis/jarvis_app
           mkdir -p assets/models/vad assets/models/kws assets/models/asr assets/models/tts/espeak-ng-data
           for f in android/app/build.gradle android/app/build.gradle.kts; do
             if [ -f "$f" ]; then
-              sed -i -E 's/minSdkVersion[[:space:]]+(flutter\.minSdkVersion|[0-9]+)/minSdkVersion 24/g; s/minSdk[[:space:]]*=[[:space:]]*(flutter\.minSdkVersion|[0-9]+)/minSdk = 24/g; s/compileSdkVersion[[:space:]]+(flutter\.compileSdkVersion|[0-9]+)/compileSdkVersion 35/g; s/compileSdk[[:space:]]*=[[:space:]]*(flutter\.compileSdkVersion|[0-9]+)/compileSdk = 35/g' "$f"
+              sed -i -E 's/com\.jarvis\.jarvis_app/com.jarvis.app/g; s/minSdkVersion[[:space:]]+(flutter\.minSdkVersion|[0-9]+)/minSdkVersion 24/g; s/minSdk[[:space:]]*=[[:space:]]*(flutter\.minSdkVersion|[0-9]+)/minSdk = 24/g; s/compileSdkVersion[[:space:]]+(flutter\.compileSdkVersion|[0-9]+)/compileSdkVersion 35/g; s/compileSdk[[:space:]]*=[[:space:]]*(flutter\.compileSdkVersion|[0-9]+)/compileSdk = 35/g' "$f"
             fi
           done
 
