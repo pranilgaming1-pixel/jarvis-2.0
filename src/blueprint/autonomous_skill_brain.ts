@@ -1446,9 +1446,12 @@ class AutonomousSkillBrain {
         if (p6Hit != null) out.add(p6Hit);
       } else if (RegExp(r'\\b(prime\\s+minister|head\\s+of\\s+government|chancellor)\\b', caseSensitive: false).hasMatch(roleLabel)) {
         final p17List = (claims['P17'] as List<dynamic>?) ?? (claims['P1001'] as List<dynamic>?);
-        final jurId = p17List != null && p17List.isNotEmpty
-            ? ((((p17List.first as Map<String, dynamic>)['mainsnak'] as Map<String, dynamic>?)?['datavalue'] as Map<String, dynamic>?)?['value'] as Map<String, dynamic>?)?['id'] as String?
+        final firstJur = (p17List != null && p17List.isNotEmpty)
+            ? p17List.first as Map<String, dynamic>
             : null;
+        final jurValue = ((firstJur?['mainsnak'] as Map<String, dynamic>?)?['datavalue']
+                as Map<String, dynamic>?)?['value'] as Map<String, dynamic>?;
+        final jurId = jurValue?['id'] as String?;
         if (jurId != null && jurId.isNotEmpty) {
           final jurUri = Uri.https(
             'www.wikidata.org',

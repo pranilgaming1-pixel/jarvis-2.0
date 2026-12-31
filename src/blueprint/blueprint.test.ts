@@ -420,5 +420,16 @@ test('all Dart and Kotlin files preserve regex escapes and pass compile-safety i
   const ci = ALL_BLUEPRINT_FILES.find((f) => f.path === '.github/workflows/build-apk.yml')!;
   assert.equal(/\nimport os\b/.test(ci.content), false, 'Unindented Python heredoc breaks YAML block scalar');
   assert.ok(ci.content.includes('textwrap.dedent') || ci.content.includes('python3 -c'));
+
+  // Validate no nullable `as Type?` sits directly before `:` in a ternary expression
+  for (const file of dartFiles) {
+    assert.equal(
+      /\bas\s+[A-Za-z0-9_<>,\s]+\?\s*(?:\r?\n\s*)?:/.test(file.content),
+      false,
+      `Found nullable cast before ternary colon in ${file.path}`,
+    );
+  }
+  const phoneBrain = ALL_BLUEPRINT_FILES.find((f) => f.path === 'lib/phone/phone_brain.dart')!;
+  assert.equal(phoneBrain.content.includes("const ToggleSettingResult(\n        success: false,\n        aborted: true,\n        message: 'Cancelled after tapping $matchedLabel.'"), false);
 });
 

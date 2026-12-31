@@ -565,7 +565,7 @@ class JarvisMind extends ChangeNotifier {
 
     // 5. Internal planning monologue before normal execution
     recordThought('Planning response for: "$rawInput"');
-    return MindTurnDecision(
+    return const MindTurnDecision(
       handledDirectly: false,
       spokenResponse: '',
       thought: 'Command is complete; proceeding to Local-First Smart Router.',

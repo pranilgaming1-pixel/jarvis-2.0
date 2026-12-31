@@ -358,7 +358,7 @@ class PhoneBrain {
     }
 
     if (!await _waitInterruptible(400)) {
-      return const ToggleSettingResult(
+      return ToggleSettingResult(
         success: false,
         aborted: true,
         message: 'Cancelled after tapping \$matchedLabel.',
