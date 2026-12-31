@@ -1,0 +1,6 @@
+{
+  "name": "JARVIS",
+  "description": "100% offline-first, zero-button Android AI assistant studio — interactive voice orb, multi-command hybrid router simulator, and complete Phase 1–7 Flutter & Kotlin project blueprint.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

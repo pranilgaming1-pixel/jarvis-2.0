@@ -1,0 +1,695 @@
+import 'dotenv/config';
+import express from 'express';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  GoogleGenAI,
+  InteractionStatus,
+  Modality,
+  Type,
+} from '@google/genai';
+import type { FunctionDeclaration, LiveServerMessage } from '@google/genai';
+import { WebSocketServer, WebSocket } from 'ws';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT) || 3000;
+const IS_PROD = process.env.NODE_ENV === 'production';
+const LIVE_MODEL = 'gemini-4-live';
+const SEARCH_MODEL = 'gemini-helium';
+const ALLOWED_VOICES = new Set(['Zephyr', 'Puck', 'Charon', 'Kore', 'Fenrir']);
+const MAX_AUDIO_BASE64_CHARS = 65536;
+const MAX_TEXT_CHARS = 2000;
+
+// Shared server-side client for Google Search grounded lookups via Interactions API.
+const ai = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  httpOptions: {
+    headers: {
+      'User-Agent': 'aistudio-build',
+    },
+  },
+});
+
+// Dedicated module-scope Live API client pinned to v1beta per SDK guidelines.
+const liveAi = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  apiVersion: 'v1beta',
+  httpOptions: {
+    headers: {
+      'User-Agent': 'aistudio-build',
+    },
+  },
+});
+
+const SEARCH_INTERNET_TOOL: FunctionDeclaration = {
+  name: 'search_internet',
+  description:
+    'Searches the live internet for current, real-time, or factual information ' +
+    '(e.g., current leaders, officeholders, news, sports scores, weather, prices, release dates, events). ' +
+    'Always call this tool before answering questions about current facts or recent events.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      query: {
+        type: Type.STRING,
+        description: 'A clear, specific web search query.',
+      },
+    },
+    required: ['query'],
+  },
+};
+
+const GET_CURRENT_DATETIME_TOOL: FunctionDeclaration = {
+  name: 'get_current_datetime',
+  description: 'Returns the current UTC date, day of week, and timestamp.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {},
+  },
+};
+
+const SYSTEM_INSTRUCTION =
+  'You are JARVIS, a calm, sharp, real-time voice assistant with live internet access. ' +
+  'Keep spoken replies natural, concise, and direct (1 to 3 sentences unless asked for detail). ' +
+  'Never read out markdown symbols, URLs, or bullet formatting. ' +
+  'For any question about current events, officeholders ("who is the prime minister/president/CEO"), ' +
+  'recent facts, news, weather, prices, scores, or anything that could have changed after training, ' +
+  'always call search_internet first so your answer is grounded in live Google Search results. ' +
+  'Do not give generic Wikipedia-style definitions of an office when asked who currently holds it.';
+
+interface WebSource {
+  url: string;
+  title?: string;
+}
+
+const GEMINI_SEARCH_COOLDOWN_MS = 5 * 60 * 1000;
+const GEMINI_SEARCH_TIMEOUT_MS = 6500;
+let geminiSearchCooldownUntil = 0;
+
+function isSafeHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function cleanWikiMarkup(raw: string): string {
+  return raw
+    .replace(/<ref[^>]*>[\s\S]*?<\/ref>/gi, ' ')
+    .replace(/<ref[^/]*\/>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/\{\{[^{}]*\}\}/g, ' ')
+    .replace(/\{\{[^{}]*\}\}/g, ' ')
+    .replace(/\[\[(?:[^|\]]*\|)?([^\]]+)\]\]/g, '$1')
+    .replace(/'''?/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractInfoboxFacts(wikitext: string): string[] {
+  const facts: string[] = [];
+  const wantedKeys = [
+    'incumbent',
+    'incumbent_since',
+    'officeholder',
+    'leader_name',
+    'leader_name1',
+    'president',
+    'prime_minister',
+    'ceo',
+    'key_people',
+    'mayor',
+    'governor',
+    'head',
+    'capital',
+    'population_estimate',
+    'population_census',
+    'founded',
+    'area_total_km2',
+  ];
+  const lines = wikitext.split('\n');
+  for (const line of lines) {
+    const match = /^\s*\|\s*([a-z0-9_]+)\s*=\s*(.+)$/i.exec(line);
+    if (!match) continue;
+    const key = match[1].toLowerCase();
+    if (!wantedKeys.includes(key)) continue;
+    const value = cleanWikiMarkup(match[2]).slice(0, 160);
+    if (value && value !== '') {
+      facts.push(`${key.replace(/_/g, ' ')}: ${value}`);
+    }
+    if (facts.length >= 6) break;
+  }
+  return facts;
+}
+
+function extractLeadSentences(wikitext: string, maxChars = 600): string {
+  // Drop infobox/templates before grabbing prose paragraphs
+  const lines = wikitext
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !l.startsWith('|') && !l.startsWith('{{') && !l.startsWith('}}') && !l.startsWith('[[File:') && !l.startsWith('[[Image:'));
+  const cleaned = cleanWikiMarkup(lines.join(' '));
+  if (cleaned.length <= maxChars) return cleaned;
+  return cleaned.slice(0, maxChars).replace(/\s+\S*$/, '') + '...';
+}
+
+function cleanSearchQuery(rawQuery: string): string {
+  return rawQuery
+    .replace(/\b(who is|what is|where is|when is|tell me about|current|currently|right now|today|please|latest|newest)\b/gi, ' ')
+    .replace(/[?!.,]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+async function runWikipediaFallback(query: string): Promise<{
+  answer: string;
+  sources: WebSource[];
+  searchedAt: string;
+}> {
+  const headers = { 'User-Agent': 'JARVIS-Voice/1.0 (https://aistudio.google.com)' };
+  const sources: WebSource[] = [];
+  const seen = new Set<string>();
+  const addSource = (url: string, title?: string) => {
+    if (!isSafeHttpUrl(url) || seen.has(url)) return;
+    seen.add(url);
+    sources.push({ url, title: title ? title.slice(0, 120) : undefined });
+  };
+
+  const parts: string[] = [];
+  const cleanQuery = cleanSearchQuery(query) || query;
+
+  const [wikiSearchRes, ddgRes] = await Promise.allSettled([
+    fetch(
+      `https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit=3&srsearch=${encodeURIComponent(cleanQuery)}`,
+      { headers, signal: AbortSignal.timeout(4500) }
+    ).then((r) => (r.ok ? r.json() : null)),
+    fetch(
+      `https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_html=1&skip_disambig=1`,
+      { headers, signal: AbortSignal.timeout(3500) }
+    ).then((r) => (r.ok ? r.json() : null)),
+  ]);
+
+  if (ddgRes.status === 'fulfilled' && ddgRes.value) {
+    const ddg = ddgRes.value as {
+      AbstractText?: string;
+      AbstractURL?: string;
+      Heading?: string;
+      Answer?: string;
+    };
+    if (ddg.Answer && ddg.Answer.trim()) {
+      parts.push(`Direct answer: ${ddg.Answer.trim()}`);
+    }
+    if (ddg.AbstractText && ddg.AbstractText.trim()) {
+      parts.push(`Web summary: ${ddg.AbstractText.trim().slice(0, 400)}`);
+      if (ddg.AbstractURL) addSource(ddg.AbstractURL, ddg.Heading || query);
+    }
+  }
+
+  let topTitles: string[] = [];
+  if (wikiSearchRes.status === 'fulfilled' && wikiSearchRes.value) {
+    const searchJson = wikiSearchRes.value as {
+      query?: { search?: Array<{ title?: string }> };
+    };
+    topTitles = (searchJson.query?.search ?? [])
+      .map((item) => item.title?.trim() || '')
+      .filter(Boolean)
+      .slice(0, 2);
+  }
+
+  if (topTitles.length > 0) {
+    const primaryTitle = topTitles[0];
+    const [leadRes, summaryRes] = await Promise.allSettled([
+      fetch(
+        `https://en.wikipedia.org/w/api.php?action=query&prop=revisions&rvprop=content&rvslots=main&rvsection=0&format=json&redirects=1&titles=${encodeURIComponent(primaryTitle)}`,
+        { headers, signal: AbortSignal.timeout(4500) }
+      ).then((r) => (r.ok ? r.json() : null)),
+      fetch(
+        `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(primaryTitle.replace(/ /g, '_'))}`,
+        { headers, signal: AbortSignal.timeout(4000) }
+      ).then((r) => (r.ok ? r.json() : null)),
+    ]);
+
+    let pageUrl = `https://en.wikipedia.org/wiki/${encodeURIComponent(primaryTitle.replace(/ /g, '_'))}`;
+    let pageTitle = primaryTitle;
+
+    if (summaryRes.status === 'fulfilled' && summaryRes.value) {
+      const summary = summaryRes.value as {
+        title?: string;
+        extract?: string;
+        content_urls?: { desktop?: { page?: string } };
+      };
+      if (summary.title) pageTitle = summary.title;
+      if (summary.content_urls?.desktop?.page) {
+        pageUrl = summary.content_urls.desktop.page;
+      }
+      addSource(pageUrl, pageTitle);
+      if (summary.extract) {
+        parts.push(`${pageTitle} summary: ${summary.extract.slice(0, 450)}`);
+      }
+    } else {
+      addSource(pageUrl, pageTitle);
+    }
+
+    if (leadRes.status === 'fulfilled' && leadRes.value) {
+      const leadJson = leadRes.value as {
+        query?: {
+          pages?: Record<string, { revisions?: Array<{ slots?: { main?: { '*'?: string } } }> }>;
+        };
+      };
+      const firstPage = Object.values(leadJson.query?.pages ?? {})[0];
+      const wikitext = firstPage?.revisions?.[0]?.slots?.main?.['*'] ?? '';
+      if (wikitext) {
+        const infoboxFacts = extractInfoboxFacts(wikitext);
+        if (infoboxFacts.length > 0) {
+          parts.unshift(`Structured infobox facts for ${pageTitle}: ${infoboxFacts.join('; ')}`);
+        }
+        const leadProse = extractLeadSentences(wikitext, 550);
+        if (leadProse && leadProse.length > 40) {
+          parts.push(`Current Wikipedia lead for ${pageTitle}: ${leadProse}`);
+        }
+      }
+    }
+
+    if (topTitles[1]) {
+      addSource(
+        `https://en.wikipedia.org/wiki/${encodeURIComponent(topTitles[1].replace(/ /g, '_'))}`,
+        topTitles[1]
+      );
+    }
+  }
+
+  return {
+    answer:
+      parts.length > 0
+        ? parts.join('\n')
+        : `No live web results were found for "${query}".`,
+    sources: sources.slice(0, 5),
+    searchedAt: new Date().toISOString(),
+  };
+}
+
+async function runLiveWebSearch(rawQuery: string): Promise<{
+  answer: string;
+  sources: WebSource[];
+  searchedAt: string;
+}> {
+  const query = rawQuery.trim().slice(0, 400);
+  if (!query) {
+    return {
+      answer: 'No search query provided.',
+      sources: [],
+      searchedAt: new Date().toISOString(),
+    };
+  }
+
+  if (Date.now() >= geminiSearchCooldownUntil) {
+    try {
+      const today = new Date().toISOString().slice(0, 10);
+      const interaction = await Promise.race([
+        ai.interactions.create({
+          model: SEARCH_MODEL,
+          input: `Today is ${today}. Search the live web and answer accurately: ${query}`,
+          tools: [{ type: 'google_search' }],
+          system_instruction:
+            'Provide a concise, verified factual answer (1 to 3 sentences) with exact current names, numbers, and dates from Google Search results. ' +
+            'If asked who holds an office, state the current officeholder directly and when they took office rather than defining the office.',
+          store: false,
+        }),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('GEMINI_SEARCH_TIMEOUT')), GEMINI_SEARCH_TIMEOUT_MS)
+        ),
+      ]);
+
+      const answer = (interaction.output_text ?? '').trim();
+      const seen = new Set<string>();
+      const sources: WebSource[] = [];
+
+      for (const step of interaction.steps ?? []) {
+        if (step.type === 'model_output') {
+          for (const block of step.content ?? []) {
+            if (block.type === 'text') {
+              for (const ann of block.annotations ?? []) {
+                if (ann.type === 'url_citation' && ann.url && isSafeHttpUrl(ann.url) && !seen.has(ann.url)) {
+                  seen.add(ann.url);
+                  sources.push({
+                    url: ann.url,
+                    title: ann.title ? String(ann.title).slice(0, 120) : undefined,
+                  });
+                }
+              }
+            }
+          }
+        }
+      }
+
+      if (answer) {
+        return {
+          answer,
+          sources: sources.slice(0, 5),
+          searchedAt: new Date().toISOString(),
+        };
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/429|RESOURCE_EXHAUSTED|quota|GEMINI_SEARCH_TIMEOUT/i.test(msg)) {
+        geminiSearchCooldownUntil = Date.now() + GEMINI_SEARCH_COOLDOWN_MS;
+      }
+      console.warn('[live] Gemini search unavailable, using live web fallback:', msg.slice(0, 140));
+    }
+  }
+
+  return runWikipediaFallback(query);
+}
+
+function sendJson(ws: WebSocket, payload: Record<string, unknown>): void {
+  if (ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(payload));
+  }
+}
+
+function formatUpstreamError(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  if (/API_KEY_INVALID|PERMISSION_DENIED|401|403/i.test(message)) {
+    return 'Check your Gemini API key in Settings > Secrets and try again.';
+  }
+  if (/RESOURCE_EXHAUSTED|429/i.test(message)) {
+    return 'Gemini API quota reached. Check Settings > Secrets for billing or quota.';
+  }
+  return 'Could not connect to Gemini Live voice right now.';
+}
+
+async function startServer(): Promise<void> {
+  const app = express();
+  app.disable('x-powered-by');
+  app.use(express.json({ limit: '1mb' }));
+
+  app.get('/api/live/status', (_req, res) => {
+    res.json({
+      configured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      model: LIVE_MODEL,
+      webSearch: true,
+      voices: Array.from(ALLOWED_VOICES),
+    });
+  });
+
+  if (IS_PROD) {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.get(/^(?!\/api\/).*/, (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  } else {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  }
+
+  const server = http.createServer(app);
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024 });
+
+  server.on('upgrade', (req, socket, head) => {
+    let pathname = '';
+    try {
+      const host = req.headers.host || 'localhost';
+      pathname = new URL(req.url || '/', `http://${host}`).pathname;
+    } catch {
+      socket.destroy();
+      return;
+    }
+
+    if (pathname !== '/api/live') {
+      socket.destroy();
+      return;
+    }
+
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.emit('connection', ws, req);
+    });
+  });
+
+  wss.on('connection', async (clientWs: WebSocket, req: http.IncomingMessage) => {
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    if (!apiKey) {
+      sendJson(clientWs, {
+        type: 'error',
+        message: 'Gemini API key is missing. Add it in Settings > Secrets to use Live Voice.',
+      });
+      clientWs.close(1011, 'Missing API key');
+      return;
+    }
+
+    let voiceName = 'Zephyr';
+    try {
+      const host = req.headers.host || 'localhost';
+      const requested = new URL(req.url || '/', `http://${host}`).searchParams.get('voice') || '';
+      if (ALLOWED_VOICES.has(requested)) {
+        voiceName = requested;
+      }
+    } catch {
+      voiceName = 'Zephyr';
+    }
+
+    let closed = false;
+    let sessionRef: Awaited<ReturnType<typeof liveAi.live.connect>> | null = null;
+
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      if (sessionRef) {
+        try {
+          sessionRef.close();
+        } catch {
+          // Ignore close errors during teardown
+        }
+        sessionRef = null;
+      }
+    };
+
+    clientWs.on('close', cleanup);
+    clientWs.on('error', cleanup);
+
+    const sessionPromise = liveAi.live.connect({
+      model: LIVE_MODEL,
+      config: {
+        responseModalities: [Modality.AUDIO],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName },
+          },
+        },
+        tools: [
+          {
+            functionDeclarations: [SEARCH_INTERNET_TOOL, GET_CURRENT_DATETIME_TOOL],
+          },
+        ],
+        inputAudioTranscription: {},
+        outputAudioTranscription: {},
+        systemInstruction: SYSTEM_INSTRUCTION,
+      },
+      callbacks: {
+        onopen: () => {
+          sendJson(clientWs, {
+            type: 'ready',
+            model: LIVE_MODEL,
+            voice: voiceName,
+            webSearch: true,
+          });
+        },
+        onmessage: (message: LiveServerMessage) => {
+          if (closed) return;
+
+          const calls = message.toolCall?.functionCalls ?? [];
+          if (calls.length > 0) {
+            void Promise.all(
+              calls.map(async (call) => {
+                if (call.name === 'get_current_datetime') {
+                  const now = new Date();
+                  return {
+                    id: call.id,
+                    name: call.name,
+                    response: {
+                      iso: now.toISOString(),
+                      date: now.toDateString(),
+                    },
+                  };
+                }
+
+                if (call.name === 'search_internet') {
+                  const args = (call.args ?? {}) as Record<string, unknown>;
+                  const query = typeof args.query === 'string' ? args.query : '';
+                  sendJson(clientWs, { type: 'searching', query });
+                  try {
+                    const result = await runLiveWebSearch(query);
+                    if (!closed && result.sources.length > 0) {
+                      sendJson(clientWs, {
+                        type: 'sources',
+                        query,
+                        sources: result.sources,
+                      });
+                    }
+                    return {
+                      id: call.id,
+                      name: call.name,
+                      response: result,
+                    };
+                  } catch (err) {
+                    console.error('[live] web search failed:', err instanceof Error ? err.message : String(err));
+                    return {
+                      id: call.id,
+                      name: call.name,
+                      response: { error: 'Live web search could not be completed right now.' },
+                    };
+                  } finally {
+                    if (!closed) {
+                      sendJson(clientWs, { type: 'search_done' });
+                    }
+                  }
+                }
+
+                return {
+                  id: call.id,
+                  name: call.name,
+                  response: { error: `Unknown tool: ${call.name}` },
+                };
+              })
+            ).then((functionResponses) => {
+              if (closed) return;
+              sessionPromise
+                .then((session) => {
+                  if (closed) return;
+                  session.sendToolResponse({ functionResponses });
+                })
+                .catch(() => {
+                  // Session closed before tool response could be sent
+                });
+            });
+          }
+
+          const content = message.serverContent;
+          if (!content) return;
+
+          if (content.inputTranscription?.text) {
+            sendJson(clientWs, {
+              type: 'input_transcript',
+              text: content.inputTranscription.text,
+            });
+          }
+
+          if (content.outputTranscription?.text) {
+            sendJson(clientWs, {
+              type: 'output_transcript',
+              text: content.outputTranscription.text,
+            });
+          }
+
+          for (const part of content.modelTurn?.parts ?? []) {
+            if (part.inlineData?.data) {
+              sendJson(clientWs, {
+                type: 'audio',
+                data: part.inlineData.data,
+              });
+            }
+          }
+
+          if (content.interrupted) {
+            sendJson(clientWs, { type: 'interrupted' });
+          }
+
+          if (content.interactionStatus === InteractionStatus.IN_PROGRESS) {
+            sendJson(clientWs, { type: 'status', status: 'in_progress' });
+          } else if (content.interactionStatus === InteractionStatus.IDLE) {
+            sendJson(clientWs, { type: 'status', status: 'idle' });
+          }
+
+          if (content.turnComplete) {
+            sendJson(clientWs, { type: 'turn_complete' });
+          }
+        },
+        onerror: (err: unknown) => {
+          console.error('[live] upstream error:', err instanceof Error ? err.message : String(err));
+          if (!closed) {
+            sendJson(clientWs, { type: 'error', message: formatUpstreamError(err) });
+          }
+        },
+        onclose: () => {
+          if (!closed) {
+            sendJson(clientWs, { type: 'closed' });
+            clientWs.close();
+          }
+          cleanup();
+        },
+      },
+    });
+
+    clientWs.on('message', (rawData) => {
+      if (closed) return;
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(rawData.toString()) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+
+      sessionPromise
+        .then((session) => {
+          if (closed) return;
+          if (parsed.type === 'audio' && typeof parsed.data === 'string') {
+            if (parsed.data.length === 0 || parsed.data.length > MAX_AUDIO_BASE64_CHARS) {
+              return;
+            }
+            session.sendRealtimeInput({
+              audio: { data: parsed.data, mimeType: 'audio/pcm;rate=16000' },
+            });
+          } else if (parsed.type === 'text' && typeof parsed.text === 'string') {
+            const cleanText = parsed.text.trim().slice(0, MAX_TEXT_CHARS);
+            if (!cleanText) return;
+            session.sendRealtimeInput({ text: cleanText });
+          }
+        })
+        .catch(() => {
+          // Session closed before send completed
+        });
+    });
+
+    try {
+      sessionRef = await sessionPromise;
+      if (closed) {
+        sessionRef.close();
+        sessionRef = null;
+        return;
+      }
+    } catch (err) {
+      console.error('[live] connect failed:', err instanceof Error ? err.message : String(err));
+      sendJson(clientWs, { type: 'error', message: formatUpstreamError(err) });
+      clientWs.close(1011, 'Upstream connect failed');
+      cleanup();
+      return;
+    }
+  });
+
+  if (IS_PROD && !fs.existsSync(path.resolve(__dirname, 'dist', 'index.html'))) {
+    console.warn('[server] dist/index.html missing — run npm run build first.');
+  }
+
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`JARVIS server listening on http://localhost:${PORT} (mode=${IS_PROD ? 'prod' : 'dev'})`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('[server] fatal startup error:', err);
+  process.exit(1);
+});
