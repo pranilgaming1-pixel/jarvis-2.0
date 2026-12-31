@@ -335,10 +335,53 @@ test('all required logs, channels, and databases appear in blueprint code', () =
   assert.ok(ciWorkflow.content.includes('sherpa-onnx-kws-zipformer'));
   assert.ok(ciWorkflow.content.includes('sherpa-onnx-whisper-tiny.en'));
   assert.ok(ciWorkflow.content.includes('vits-piper-en_US-lessac-medium'));
+  assert.ok(ciWorkflow.content.includes('flutter analyze lib --no-fatal-infos --no-fatal-warnings'));
 });
 
-test('autonomous skill Dart files preserve regex escape sequences', () => {
-  const checkedPaths = [
+test('all Dart and Kotlin files preserve regex escapes and pass compile-safety invariants', () => {
+  const dartFiles = ALL_BLUEPRINT_FILES.filter((f) => f.path.endsWith('.dart'));
+  assert.ok(dartFiles.length >= 30);
+
+  for (const file of dartFiles) {
+    // No ASCII control characters (e.g. unescaped \b -> \x08 or \f -> \x0c inside JS template literals)
+    assert.equal(
+      /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(file.content),
+      false,
+      `Found control character (likely corrupted escape) in ${file.path}`,
+    );
+    // No broken unescaped single-quote inside raw regex literal
+    assert.equal(
+      file.content.includes("'([^']*)'')"),
+      false,
+      `Found broken single-quote RegExp literal in ${file.path}`,
+    );
+    // No unescaped whitespace/digit/boundary tokens in raw regexes
+    assert.equal(
+      file.content.includes("RegExp(r's+')") ||
+        file.content.includes("RegExp(r'[^a-z0-9s]')") ||
+        file.content.includes("RegExp(r'[^a-zs]')") ||
+        file.content.includes("RegExp(r'(?<=[.!?])s+')") ||
+        file.content.includes("RegExp(r'(?<=[,;:])s+')") ||
+        file.content.includes('[sS]*?</script>') ||
+        file.content.includes('__Q(d+)__') ||
+        file.content.includes('__JARVIS_Q(d+)__'),
+      false,
+      `Found corrupted regex escape sequence in ${file.path}`,
+    );
+    // No invalid enum/static accesses
+    assert.equal(
+      file.content.includes('JarvisResponseOutcome.success'),
+      false,
+      `Found non-existent JarvisResponseOutcome.success in ${file.path}`,
+    );
+    assert.equal(
+      file.content.includes('JarvisResponseEngine.chunkForFastTts'),
+      false,
+      `Found invalid static call JarvisResponseEngine.chunkForFastTts in ${file.path}`,
+    );
+  }
+
+  const checkedWithWhitespaceRegex = [
     'lib/brain/jarvis_database.dart',
     'lib/brain/jarvis_brain_context.dart',
     'lib/brain/phone_playbook.dart',
@@ -348,22 +391,29 @@ test('autonomous skill Dart files preserve regex escape sequences', () => {
     'lib/brain/autonomous_skill_brain.dart',
     'lib/brain/jarvis_mind.dart',
     'lib/brain/self_healer.dart',
+    'lib/brain/brain_memory_store.dart',
+    'lib/brain/agent_planner.dart',
+    'lib/brain/jarvis_brain_engine.dart',
+    'lib/brain/autonomous_web_learner.dart',
+    'lib/services/confirmation_gate.dart',
+    'lib/response/jarvis_response_engine.dart',
     'lib/router/hybrid_command_router.dart',
-    'lib/router/social_brain_router.dart',
   ];
-  for (const path of checkedPaths) {
+  for (const path of checkedWithWhitespaceRegex) {
     const file = ALL_BLUEPRINT_FILES.find((f) => f.path === path);
     assert.ok(file, `Missing file: ${path}`);
-    assert.equal(file.content.includes('\x08'), false, `Corrupted \\b escape in ${path}`);
-    assert.equal(file.content.includes("RegExp(r's+')"), false, `Corrupted \\s+ escape in ${path}`);
-    assert.equal(file.content.includes("RegExp(r'[d+"), false, `Corrupted \\d+ escape in ${path}`);
-    if (path !== 'lib/router/social_brain_router.dart') {
-      assert.ok(file.content.includes(String.raw`RegExp(r'\s+')`), `Expected intact \\s+ in ${path}`);
-    }
+    assert.ok(file.content.includes(String.raw`RegExp(r'\s+')`), `Expected intact \\s+ in ${path}`);
   }
+
   const gemini = ALL_BLUEPRINT_FILES.find((f) => f.path === 'lib/brain/gemini_web_brain.dart')!;
   assert.ok(gemini.content.includes(String.raw`RegExp(r'\[\d+(?:,\s*\d+)*\]')`));
   assert.ok(gemini.content.includes(String.raw`RegExp(r'\[([^\]]+)\]\([^)]+\)')`));
   assert.ok(gemini.content.includes(String.raw`RegExp(r'\*{1,3}|_{1,3}|~{2}|\`+')`));
+
+  const notifListener = ALL_BLUEPRINT_FILES.find(
+    (f) => f.path === 'android/app/src/main/kotlin/com/jarvis/app/JarvisNotificationListener.kt',
+  )!;
+  assert.ok(notifListener.content.includes('Build.VERSION.SDK_INT >= Build.VERSION_CODES.O'));
+  assert.ok(notifListener.content.includes('SimpleDateFormat'));
 });
 

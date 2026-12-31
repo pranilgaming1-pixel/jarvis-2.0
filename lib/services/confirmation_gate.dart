@@ -40,8 +40,8 @@ class ConfirmationGate {
   GateDecision classifyReply(String transcript) {
     final norm = transcript
         .toLowerCase()
-        .replaceAll(RegExp(r'[^a-zs]'), ' ')
-        .replaceAll(RegExp(r's+'), ' ')
+        .replaceAll(RegExp(r'[^a-z\s]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
 
     if (RegExp(r'^(cancel all|stop all|abort all|stop|abort)$').hasMatch(norm)) {

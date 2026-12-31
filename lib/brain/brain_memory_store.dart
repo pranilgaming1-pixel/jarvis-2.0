@@ -227,8 +227,8 @@ class BrainMemoryStore {
     final rows = await autoDb.query('knowledge_base', orderBy: 'confidence DESC');
     final tokens = query
         .toLowerCase()
-        .replaceAll(RegExp(r'[^a-z0-9s]'), ' ')
-        .split(RegExp(r's+'))
+        .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
+        .split(RegExp(r'\s+'))
         .where((w) => w.length > 2)
         .toSet();
     if (tokens.isEmpty) return const <String>[];
@@ -262,7 +262,7 @@ class BrainMemoryStore {
     for (final row in rows) {
       final summary = '[${row['category']}] ${row['summary']}';
       final hay = summary.toLowerCase();
-      if (lower.split(RegExp(r's+')).any((w) => w.length > 3 && hay.contains(w))) {
+      if (lower.split(RegExp(r'\s+')).any((w) => w.length > 3 && hay.contains(w))) {
         exact.add(summary);
       } else {
         general.add(summary);

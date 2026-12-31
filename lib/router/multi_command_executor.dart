@@ -15,14 +15,14 @@ class MultiCommandExecutor {
   List<String> splitCommands(String raw) {
     final cleaned = raw.trim().replaceFirst(
       RegExp(
-        r'^(?:(?:hey|hi|ok|okay)s+)?(?:jarvis|jars+vis|chavis|service)[s,!.:;-]*',
+        r'^(?:(?:hey|hi|ok|okay)\s+)?(?:jarvis|jar\s+vis|chavis|service)[\s,!.:;-]*',
         caseSensitive: false,
       ),
       '',
     );
     final quoted = <String>[];
     final masked = cleaned.replaceAllMapped(
-      RegExp(r'"([^"]*)"|'([^']*)''),
+      RegExp(r'"([^"]*)"' '|' r"'([^']*)'"),
       (match) {
         final token = '__JARVIS_Q${quoted.length}__';
         quoted.add(match.group(0) ?? '');
@@ -32,7 +32,7 @@ class MultiCommandExecutor {
 
     final parts = masked
         .split(RegExp(
-          r's*(?:;|ands+then|afters+that|then|also|and|,)s*',
+          r'\s*(?:;|\band\s+then\b|\bafter\s+that\b|\bthen\b|\balso\b|\band\b|,)\s*',
           caseSensitive: false,
         ))
         .map((s) => s.trim())
@@ -41,7 +41,7 @@ class MultiCommandExecutor {
 
     return parts.map((part) {
       return part.replaceAllMapped(
-        RegExp(r'__JARVIS_Q(d+)__'),
+        RegExp(r'__JARVIS_Q(\d+)__'),
         (m) => quoted[int.parse(m.group(1)!)],
       );
     }).toList();

@@ -1,12 +1,17 @@
 package com.jarvis.app
 
 import android.app.Notification
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import io.flutter.plugin.common.EventChannel
+import java.text.SimpleDateFormat
 import java.time.Instant
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 class JarvisNotificationListener : NotificationListenerService() {
     companion object {
@@ -25,6 +30,15 @@ class JarvisNotificationListener : NotificationListenerService() {
         )
     }
 
+    private fun formatIsoTimestamp(epochMillis: Long): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            return Instant.ofEpochMilli(epochMillis).toString()
+        }
+        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+        sdf.timeZone = TimeZone.getTimeZone("UTC")
+        return sdf.format(Date(epochMillis))
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val notification = sbn?.notification ?: return
         val pkg = sbn.packageName ?: return
@@ -40,7 +54,7 @@ class JarvisNotificationListener : NotificationListenerService() {
             "package" to pkg,
             "sender" to title.ifEmpty { "Notification" },
             "text" to text,
-            "timestamp" to Instant.ofEpochMilli(sbn.postTime).toString()
+            "timestamp" to formatIsoTimestamp(sbn.postTime)
         )
 
         mainHandler.post {

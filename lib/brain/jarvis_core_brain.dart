@@ -174,7 +174,7 @@ class JarvisCoreBrain {
     }
 
     final spoken = turnResult.executedActions.length > 1 && turnResult.verifiedFailures.isEmpty
-        ? responseEngine.summarizeMultiSteps(turnResult.spokenReply.split(RegExp(r'(?<=[.!?])s+')))
+        ? responseEngine.summarizeMultiSteps(turnResult.spokenReply.split(RegExp(r'(?<=[.!?])\s+')))
         : turnResult.spokenReply;
 
     return responseEngine.buildReply(

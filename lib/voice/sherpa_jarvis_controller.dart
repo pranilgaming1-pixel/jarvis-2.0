@@ -204,7 +204,7 @@ class SherpaJarvisController extends ChangeNotifier {
     if (trimmed.isEmpty) return;
     final queue = _ttsQueue;
     if (queue == null) return;
-    await queue.enqueueAndSpeak(JarvisResponseEngine.chunkForFastTts(trimmed));
+    await queue.enqueueAndSpeak(responseEngine.chunkForFastTts(trimmed));
   }
 
   /// Speaks a proactive JarvisMind thought only when idle (never interrupts active speech capture).
@@ -215,7 +215,7 @@ class SherpaJarvisController extends ChangeNotifier {
     if (_state != JarvisVoiceState.wakeIdle) return;
     final queue = _ttsQueue;
     if (queue == null) return;
-    await queue.enqueueAndSpeak(JarvisResponseEngine.chunkForFastTts(trimmed));
+    await queue.enqueueAndSpeak(responseEngine.chunkForFastTts(trimmed));
   }
 
   /// Immediately halts active TTS synthesis and playback for the kill switch.

@@ -276,14 +276,14 @@ class _JarvisAppState extends State<JarvisApp> with WidgetsBindingObserver {
       final spoken = decision.spokenResponse.trim();
       return JarvisResponsePayload(
         spokenText: spoken,
-        chunks: spoken.isEmpty ? const <String>[] : JarvisResponseEngine.chunkForFastTts(spoken),
+        chunks: spoken.isEmpty ? const <String>[] : _responseEngine.chunkForFastTts(spoken),
         statusLabel: decision.needsClarification
             ? 'Waiting for details'
             : (decision.isKillSwitch ? 'Stopped' : 'Done locally'),
         route: 'jarvis_mind',
         outcome: decision.needsClarification
             ? JarvisResponseOutcome.confirmationRequired
-            : JarvisResponseOutcome.success,
+            : JarvisResponseOutcome.executed,
         isDestructiveConfirm: decision.needsClarification,
         triggerHaptic: true,
       );
@@ -299,12 +299,12 @@ class _JarvisAppState extends State<JarvisApp> with WidgetsBindingObserver {
           : 'Done.';
       return JarvisResponsePayload(
         spokenText: spoken,
-        chunks: JarvisResponseEngine.chunkForFastTts(spoken),
+        chunks: _responseEngine.chunkForFastTts(spoken),
         statusLabel: 'Done locally',
         route: result.localOutput!.tier,
         outcome: result.localOutput!.pausedForConfirmation
             ? JarvisResponseOutcome.confirmationRequired
-            : JarvisResponseOutcome.success,
+            : JarvisResponseOutcome.executed,
         isDestructiveConfirm: result.localOutput!.pausedForConfirmation,
         triggerHaptic: true,
       );
@@ -329,7 +329,7 @@ class _JarvisAppState extends State<JarvisApp> with WidgetsBindingObserver {
           chunks: <String>[],
           statusLabel: 'Answering live...',
           route: 'gemini_live',
-          outcome: JarvisResponseOutcome.success,
+          outcome: JarvisResponseOutcome.answered,
         );
       }
     }

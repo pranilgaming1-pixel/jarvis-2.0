@@ -439,14 +439,14 @@ class MultiCommandExecutor {
   List<String> splitCommands(String raw) {
     final cleaned = raw.trim().replaceFirst(
       RegExp(
-        r'^(?:(?:hey|hi|ok|okay)\s+)?(?:jarvis|jar\s+vis|chavis|service)[\s,!.:;-]*',
+        r'^(?:(?:hey|hi|ok|okay)\\s+)?(?:jarvis|jar\\s+vis|chavis|service)[\\s,!.:;-]*',
         caseSensitive: false,
       ),
       '',
     );
     final quoted = <String>[];
     final masked = cleaned.replaceAllMapped(
-      RegExp(r'"([^"]*)"|\x27([^\x27]*)\x27'),
+      RegExp(r'"([^"]*)"' '|' r"'([^']*)'"),
       (match) {
         final token = '__JARVIS_Q\${quoted.length}__';
         quoted.add(match.group(0) ?? '');
@@ -456,7 +456,7 @@ class MultiCommandExecutor {
 
     final parts = masked
         .split(RegExp(
-          r'\s*(?:;|\band\s+then\b|\bafter\s+that\b|\bthen\b|\balso\b|\band\b|,)\s*',
+          r'\\s*(?:;|\\band\\s+then\\b|\\bafter\\s+that\\b|\\bthen\\b|\\balso\\b|\\band\\b|,)\\s*',
           caseSensitive: false,
         ))
         .map((s) => s.trim())
@@ -465,7 +465,7 @@ class MultiCommandExecutor {
 
     return parts.map((part) {
       return part.replaceAllMapped(
-        RegExp(r'__JARVIS_Q(\d+)__'),
+        RegExp(r'__JARVIS_Q(\\d+)__'),
         (m) => quoted[int.parse(m.group(1)!)],
       );
     }).toList();
@@ -610,7 +610,7 @@ class SocialBrainRouter {
     }
 
     if (RegExp(r'^(send|reply|post|dm|message)\\b').hasMatch(normalized)) {
-      final quotedMatch = RegExp(r'"([^"]*)"|\x27([^\x27]*)\x27').firstMatch(rawStep);
+      final quotedMatch = RegExp(r'"([^"]*)"' '|' r"'([^']*)'").firstMatch(rawStep);
       final draft = quotedMatch?.group(1) ?? quotedMatch?.group(2) ?? rawStep;
       final prompt = gate.requestConfirmation(
         actionLabel: 'Send message "\$draft"',
@@ -2177,14 +2177,14 @@ class _JarvisAppState extends State<JarvisApp> with WidgetsBindingObserver {
       final spoken = decision.spokenResponse.trim();
       return JarvisResponsePayload(
         spokenText: spoken,
-        chunks: spoken.isEmpty ? const <String>[] : JarvisResponseEngine.chunkForFastTts(spoken),
+        chunks: spoken.isEmpty ? const <String>[] : _responseEngine.chunkForFastTts(spoken),
         statusLabel: decision.needsClarification
             ? 'Waiting for details'
             : (decision.isKillSwitch ? 'Stopped' : 'Done locally'),
         route: 'jarvis_mind',
         outcome: decision.needsClarification
             ? JarvisResponseOutcome.confirmationRequired
-            : JarvisResponseOutcome.success,
+            : JarvisResponseOutcome.executed,
         isDestructiveConfirm: decision.needsClarification,
         triggerHaptic: true,
       );
@@ -2200,12 +2200,12 @@ class _JarvisAppState extends State<JarvisApp> with WidgetsBindingObserver {
           : 'Done.';
       return JarvisResponsePayload(
         spokenText: spoken,
-        chunks: JarvisResponseEngine.chunkForFastTts(spoken),
+        chunks: _responseEngine.chunkForFastTts(spoken),
         statusLabel: 'Done locally',
         route: result.localOutput!.tier,
         outcome: result.localOutput!.pausedForConfirmation
             ? JarvisResponseOutcome.confirmationRequired
-            : JarvisResponseOutcome.success,
+            : JarvisResponseOutcome.executed,
         isDestructiveConfirm: result.localOutput!.pausedForConfirmation,
         triggerHaptic: true,
       );
@@ -2230,7 +2230,7 @@ class _JarvisAppState extends State<JarvisApp> with WidgetsBindingObserver {
           chunks: <String>[],
           statusLabel: 'Answering live...',
           route: 'gemini_live',
-          outcome: JarvisResponseOutcome.success,
+          outcome: JarvisResponseOutcome.answered,
         );
       }
     }
@@ -3776,12 +3776,17 @@ class JarvisAccessibilityService : AccessibilityService() {
     content: `package com.jarvis.app
 
 import android.app.Notification
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import io.flutter.plugin.common.EventChannel
+import java.text.SimpleDateFormat
 import java.time.Instant
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 class JarvisNotificationListener : NotificationListenerService() {
     companion object {
@@ -3800,6 +3805,15 @@ class JarvisNotificationListener : NotificationListenerService() {
         )
     }
 
+    private fun formatIsoTimestamp(epochMillis: Long): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            return Instant.ofEpochMilli(epochMillis).toString()
+        }
+        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+        sdf.timeZone = TimeZone.getTimeZone("UTC")
+        return sdf.format(Date(epochMillis))
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val notification = sbn?.notification ?: return
         val pkg = sbn.packageName ?: return
@@ -3815,7 +3829,7 @@ class JarvisNotificationListener : NotificationListenerService() {
             "package" to pkg,
             "sender" to title.ifEmpty { "Notification" },
             "text" to text,
-            "timestamp" to Instant.ofEpochMilli(sbn.postTime).toString()
+            "timestamp" to formatIsoTimestamp(sbn.postTime)
         )
 
         mainHandler.post {

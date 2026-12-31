@@ -663,8 +663,8 @@ class JarvisBrainEngine {
     final rows = await db.query('knowledge_base');
     final queryTokens = query
         .toLowerCase()
-        .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
-        .split(RegExp(r'\s+'))
+        .replaceAll(RegExp(r'[^a-z0-9\\s]'), ' ')
+        .split(RegExp(r'\\s+'))
         .where((w) => w.length > 2 && !_stopWords.contains(w))
         .toSet();
     if (queryTokens.isEmpty) return null;
@@ -961,10 +961,10 @@ class AutonomousWebLearner {
 
   String _distillPlainText(String htmlOrText) {
     final withoutScripts = htmlOrText
-        .replaceAll(RegExp(r'<script[^>]*>[\s\S]*?</script>', caseSensitive: false), ' ')
-        .replaceAll(RegExp(r'<style[^>]*>[\s\S]*?</style>', caseSensitive: false), ' ')
+        .replaceAll(RegExp(r'<script[^>]*>[\\s\\S]*?</script>', caseSensitive: false), ' ')
+        .replaceAll(RegExp(r'<style[^>]*>[\\s\\S]*?</style>', caseSensitive: false), ' ')
         .replaceAll(RegExp(r'<[^>]+>'), ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
+        .replaceAll(RegExp(r'\\s+'), ' ')
         .trim();
     if (withoutScripts.length <= 280) return withoutScripts;
     final cut = withoutScripts.substring(0, 280);
@@ -974,11 +974,11 @@ class AutonomousWebLearner {
 
   List<String> _extractActionableSteps(String text) {
     final sentences = text
-        .split(RegExp(r'(?<=[.!?])\s+'))
+        .split(RegExp(r'(?<=[.!?])\\s+'))
         .map((s) => s.trim())
         .where((s) => s.isNotEmpty);
     final actionVerb = RegExp(
-      r'^(?:open|tap|click|select|go to|press|scroll|toggle|enable|disable|type|enter|swipe)\b',
+      r'^(?:open|tap|click|select|go to|press|scroll|toggle|enable|disable|type|enter|swipe)\\b',
       caseSensitive: false,
     );
     return sentences.where(actionVerb.hasMatch).take(5).toList();
@@ -1272,8 +1272,8 @@ class ConfirmationGate {
   GateDecision classifyReply(String transcript) {
     final norm = transcript
         .toLowerCase()
-        .replaceAll(RegExp(r'[^a-z\s]'), ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
+        .replaceAll(RegExp(r'[^a-z\\s]'), ' ')
+        .replaceAll(RegExp(r'\\s+'), ' ')
         .trim();
 
     if (RegExp(r'^(cancel all|stop all|abort all|stop|abort)$').hasMatch(norm)) {

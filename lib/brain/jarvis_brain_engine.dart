@@ -126,8 +126,8 @@ class JarvisBrainEngine {
     final rows = await db.query('knowledge_base');
     final queryTokens = query
         .toLowerCase()
-        .replaceAll(RegExp(r'[^a-z0-9s]'), ' ')
-        .split(RegExp(r's+'))
+        .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
+        .split(RegExp(r'\s+'))
         .where((w) => w.length > 2 && !_stopWords.contains(w))
         .toSet();
     if (queryTokens.isEmpty) return null;

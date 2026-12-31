@@ -57,7 +57,7 @@ class SocialBrainRouter {
     }
 
     if (RegExp(r'^(send|reply|post|dm|message)\b').hasMatch(normalized)) {
-      final quotedMatch = RegExp(r'"([^"]*)"|'([^']*)'').firstMatch(rawStep);
+      final quotedMatch = RegExp(r'"([^"]*)"' '|' r"'([^']*)'").firstMatch(rawStep);
       final draft = quotedMatch?.group(1) ?? quotedMatch?.group(2) ?? rawStep;
       final prompt = gate.requestConfirmation(
         actionLabel: 'Send message "$draft"',

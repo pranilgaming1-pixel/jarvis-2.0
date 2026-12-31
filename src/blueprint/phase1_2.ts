@@ -236,6 +236,9 @@ jobs:
           if [ ! -f android/gradlew ]; then
             flutter create --org com.jarvis --project-name jarvis_app .
           fi
+          if [ -f test/widget_test.dart ] && grep -q 'MyApp' test/widget_test.dart; then
+            rm -f test/widget_test.dart
+          fi
           rm -rf android/app/src/main/kotlin/com/jarvis/jarvis_app
           mkdir -p assets/models/vad assets/models/kws assets/models/asr assets/models/tts/espeak-ng-data
           for f in android/app/build.gradle android/app/build.gradle.kts; do
@@ -332,6 +335,9 @@ PY
 
       - name: Install Dart dependencies
         run: flutter pub get
+
+      - name: Run Dart static analyzer
+        run: flutter analyze lib --no-fatal-infos --no-fatal-warnings
 
       - name: Build release APK
         env:
@@ -1153,7 +1159,7 @@ class SherpaJarvisController extends ChangeNotifier {
     if (trimmed.isEmpty) return;
     final queue = _ttsQueue;
     if (queue == null) return;
-    await queue.enqueueAndSpeak(JarvisResponseEngine.chunkForFastTts(trimmed));
+    await queue.enqueueAndSpeak(responseEngine.chunkForFastTts(trimmed));
   }
 
   /// Speaks a proactive JarvisMind thought only when idle (never interrupts active speech capture).
@@ -1164,7 +1170,7 @@ class SherpaJarvisController extends ChangeNotifier {
     if (_state != JarvisVoiceState.wakeIdle) return;
     final queue = _ttsQueue;
     if (queue == null) return;
-    await queue.enqueueAndSpeak(JarvisResponseEngine.chunkForFastTts(trimmed));
+    await queue.enqueueAndSpeak(responseEngine.chunkForFastTts(trimmed));
   }
 
   /// Immediately halts active TTS synthesis and playback for the kill switch.

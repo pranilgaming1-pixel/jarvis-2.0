@@ -227,8 +227,8 @@ class ToolRegistry {
       handler: (args) async {
         final raw = (args['app'] as String? ?? '').trim();
         final cleaned = raw
-            .replaceFirst(RegExp(r'^(?:the|my)s+', caseSensitive: false), '')
-            .replaceFirst(RegExp(r's+app$', caseSensitive: false), '')
+            .replaceFirst(RegExp(r'^(?:the|my)\s+', caseSensitive: false), '')
+            .replaceFirst(RegExp(r'\s+app$', caseSensitive: false), '')
             .trim();
         final key = cleaned.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
         final pkg = UniversalAppBridge.fuzzyAliases[cleaned.toLowerCase()] ??

@@ -105,13 +105,13 @@ class JarvisResponseEngine {
   /// Splits text into short natural sentences so Piper TTS starts playing chunk 1 immediately.
   List<String> chunkForFastTts(String rawText, {int maxChunkChars = 110}) {
     final cleaned = rawText
-        .replaceAll(RegExp(r'\s+'), ' ')
+        .replaceAll(RegExp(r'\\s+'), ' ')
         .replaceAll(RegExp(r'[*_#\`]+'), '')
         .trim();
     if (cleaned.isEmpty) return const <String>[];
 
     final sentenceSplit = cleaned
-        .split(RegExp(r'(?<=[.!?])\s+'))
+        .split(RegExp(r'(?<=[.!?])\\s+'))
         .map((s) => s.trim())
         .where((s) => s.isNotEmpty)
         .toList();
@@ -124,7 +124,7 @@ class JarvisResponseEngine {
       }
       // Split overly long sentences on clauses so first audio starts quickly.
       final clauses = sentence
-          .split(RegExp(r'(?<=[,;:])\s+'))
+          .split(RegExp(r'(?<=[,;:])\\s+'))
           .map((c) => c.trim())
           .where((c) => c.isNotEmpty)
           .toList();

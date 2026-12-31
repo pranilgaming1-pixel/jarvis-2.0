@@ -47,11 +47,11 @@ class OfflineRuleReasoner implements BrainReasoner {
       if (norm.isEmpty) continue;
 
       // Contextual follow-up: "reply to him/her/them" using working_context
-      if (RegExp(r'^(reply|respond|text back|message back)').hasMatch(norm)) {
+      if (RegExp(r'^(reply|respond|text back|message back)\b').hasMatch(norm)) {
         final target = context.workingContext.lastRecipient ?? 'last sender';
         final app = context.workingContext.lastApp ?? 'WhatsApp';
-        final quoted = RegExp(r'"([^"]*)"|'([^']*)'').firstMatch(rawStep);
-        final body = quoted?.group(1) ?? quoted?.group(2) ?? rawStep.replaceFirst(RegExp(r'^(reply|respond)(s+tos+w+)?(s+saying)?s*', caseSensitive: false), '').trim();
+        final quoted = RegExp(r'"([^"]*)"' '|' r"'([^']*)'").firstMatch(rawStep);
+        final body = quoted?.group(1) ?? quoted?.group(2) ?? rawStep.replaceFirst(RegExp(r'^(reply|respond)(\s+to\s+\w+)?(\s+saying)?\s*', caseSensitive: false), '').trim();
         nextApp = app;
         nextRecipient = target;
         calls.add(ToolCall(name: 'open_app', args: <String, dynamic>{'app': app}));
@@ -71,8 +71,8 @@ class OfflineRuleReasoner implements BrainReasoner {
       }
 
       // Destructive send / DM / post
-      if (RegExp(r'^(send|dm|post|message)').hasMatch(norm)) {
-        final quoted = RegExp(r'"([^"]*)"|'([^']*)'').firstMatch(rawStep);
+      if (RegExp(r'^(send|dm|post|message)\b').hasMatch(norm)) {
+        final quoted = RegExp(r'"([^"]*)"' '|' r"'([^']*)'").firstMatch(rawStep);
         final body = quoted?.group(1) ?? quoted?.group(2) ?? rawStep;
         calls.add(ToolCall(
           name: 'type_text',
@@ -84,23 +84,23 @@ class OfflineRuleReasoner implements BrainReasoner {
       }
 
       // Hardware / System
-      if (RegExp(r'(turn on|enable)s+(thes+)?(flashlight|torch|light)').hasMatch(norm) || norm == 'flashlight on') {
+      if (RegExp(r'\b(turn on|enable)\s+(the\s+)?(flashlight|torch|light)\b').hasMatch(norm) || norm == 'flashlight on') {
         calls.add(const ToolCall(name: 'set_torch', args: <String, dynamic>{'enabled': true}));
         continue;
       }
-      if (RegExp(r'(turn off|disable)s+(thes+)?(flashlight|torch|light)').hasMatch(norm) || norm == 'flashlight off') {
+      if (RegExp(r'\b(turn off|disable)\s+(the\s+)?(flashlight|torch|light)\b').hasMatch(norm) || norm == 'flashlight off') {
         calls.add(const ToolCall(name: 'set_torch', args: <String, dynamic>{'enabled': false}));
         continue;
       }
-      if (RegExp(r'(volume up|louder|turn up volume)').hasMatch(norm)) {
+      if (RegExp(r'\b(volume up|louder|turn up volume)\b').hasMatch(norm)) {
         calls.add(const ToolCall(name: 'set_volume', args: <String, dynamic>{'delta': 1}));
         continue;
       }
-      if (RegExp(r'(mute|silence|volume zero)').hasMatch(norm)) {
+      if (RegExp(r'\b(mute|silence|volume zero)\b').hasMatch(norm)) {
         calls.add(const ToolCall(name: 'set_volume', args: <String, dynamic>{'mute': true}));
         continue;
       }
-      if (RegExp(r'(volume down|quieter|turn down volume)').hasMatch(norm)) {
+      if (RegExp(r'\b(volume down|quieter|turn down volume)\b').hasMatch(norm)) {
         calls.add(const ToolCall(name: 'set_volume', args: <String, dynamic>{'delta': -1}));
         continue;
       }
@@ -108,15 +108,15 @@ class OfflineRuleReasoner implements BrainReasoner {
         calls.add(const ToolCall(name: 'get_battery'));
         continue;
       }
-      if (RegExp(r'(whatss+(?:thes+)?(?:currents+)?time|whats+iss+(?:thes+)?(?:currents+)?time|time is it|tell me the time|current time|time now|what time)').hasMatch(norm) || norm == 'time') {
+      if (RegExp(r'\b(whats\s+(?:the\s+)?(?:current\s+)?time|what\s+is\s+(?:the\s+)?(?:current\s+)?time|time is it|tell me the time|current time|time now|what time)\b').hasMatch(norm) || norm == 'time') {
         calls.add(const ToolCall(name: 'get_time'));
         continue;
       }
-      if (RegExp(r'(whatss+(?:todayss+|thes+|currents+)?(?:date|day)|whats+iss+(?:todayss+|thes+|currents+)?(?:date|day)|whats+(?:day|date)s+iss+it|todayss+date|todays+date|date today|day today|tell me the date|what day is today|current date|date is it)').hasMatch(norm) || norm == 'date' || norm == 'today') {
+      if (RegExp(r'\b(whats\s+(?:todays\s+|the\s+|current\s+)?(?:date|day)|what\s+is\s+(?:todays\s+|the\s+|current\s+)?(?:date|day)|what\s+(?:day|date)\s+is\s+it|todays\s+date|today\s+date|date today|day today|tell me the date|what day is today|current date|date is it)\b').hasMatch(norm) || norm == 'date' || norm == 'today') {
         calls.add(const ToolCall(name: 'get_date'));
         continue;
       }
-      if (RegExp(r'locks+(thes+)?(screen|phone)').hasMatch(norm)) {
+      if (RegExp(r'\block\s+(the\s+)?(screen|phone)\b').hasMatch(norm)) {
         calls.add(const ToolCall(
           name: 'press_global',
           args: <String, dynamic>{'action': 'LOCK_SCREEN'},
@@ -129,36 +129,36 @@ class OfflineRuleReasoner implements BrainReasoner {
         calls.add(const ToolCall(name: 'press_global', args: <String, dynamic>{'action': 'TAKE_SCREENSHOT'}));
         continue;
       }
-      if (RegExp(r'(go home|home screen)').hasMatch(norm)) {
+      if (RegExp(r'\b(go home|home screen)\b').hasMatch(norm)) {
         calls.add(const ToolCall(name: 'press_global', args: <String, dynamic>{'action': 'HOME'}));
         continue;
       }
-      if (RegExp(r'(go back|back)').hasMatch(norm)) {
+      if (RegExp(r'\b(go back|back)\b').hasMatch(norm)) {
         calls.add(const ToolCall(name: 'press_global', args: <String, dynamic>{'action': 'BACK'}));
         continue;
       }
 
       // Contextual scroll ("scroll down more", "keep scrolling")
-      if (RegExp(r'scrolls+(down|up)|scrolls+more').hasMatch(norm)) {
+      if (RegExp(r'\bscroll\s+(down|up)\b|\bscroll\s+more\b').hasMatch(norm)) {
         final dir = norm.contains('up') ? 'up' : 'down';
         calls.add(ToolCall(name: 'scroll', args: <String, dynamic>{'direction': dir}));
         continue;
       }
 
       // Social inbox
-      if (RegExp(r'(unread|messages|notifications|inbox)').hasMatch(norm)) {
+      if (RegExp(r'\b(unread|messages|notifications|inbox)\b').hasMatch(norm)) {
         calls.add(const ToolCall(name: 'read_notifications'));
         continue;
       }
 
       // Open / Launch any app (with wait_for_app pacing)
-      final openMatch = RegExp(r'^(?:open|launch|start)s+(.+)$').firstMatch(norm);
+      final openMatch = RegExp(r'^(?:open|launch|start)\s+(.+)$').firstMatch(norm);
       if (openMatch != null) {
         final requested = openMatch
             .group(1)!
             .trim()
-            .replaceFirst(RegExp(r'^(?:the|my)s+'), '')
-            .replaceFirst(RegExp(r's+app$'), '')
+            .replaceFirst(RegExp(r'^(?:the|my)\s+'), '')
+            .replaceFirst(RegExp(r'\s+app$'), '')
             .trim();
         final resolvedApp = requested == 'it' ? (context.workingContext.lastApp ?? requested) : requested;
         final compact = resolvedApp.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
@@ -173,7 +173,7 @@ class OfflineRuleReasoner implements BrainReasoner {
       }
 
       // Click visible text on screen
-      final clickMatch = RegExp(r'^(?:tap|click|press)s+(.+)$').firstMatch(norm);
+      final clickMatch = RegExp(r'^(?:tap|click|press)\s+(.+)$').firstMatch(norm);
       if (clickMatch != null) {
         calls.add(ToolCall(name: 'click_text', args: <String, dynamic>{'text': clickMatch.group(1)!.trim()}));
         continue;
@@ -194,20 +194,20 @@ class OfflineRuleReasoner implements BrainReasoner {
 
   List<String> _splitSteps(String raw) {
     final withoutWake = raw.trim().replaceFirst(
-      RegExp(r'^(?:(?:hey|hi|ok|okay)s+)?(?:jarvis|jars+vis|chavis|service)[s,!.:;-]*', caseSensitive: false),
+      RegExp(r'^(?:(?:hey|hi|ok|okay)\s+)?(?:jarvis|jar\s+vis|chavis|service)[\s,!.:;-]*', caseSensitive: false),
       '',
     );
     final quoted = <String>[];
-    final masked = withoutWake.replaceAllMapped(RegExp(r'"([^"]*)"|'([^']*)''), (m) {
+    final masked = withoutWake.replaceAllMapped(RegExp(r'"([^"]*)"' '|' r"'([^']*)'"), (m) {
       final token = '__Q${quoted.length}__';
       quoted.add(m.group(0) ?? '');
       return token;
     });
     return masked
-        .split(RegExp(r's*(?:;|ands+then|afters+that|then|also|and|,)s*', caseSensitive: false))
+        .split(RegExp(r'\s*(?:;|\band\s+then\b|\bafter\s+that\b|\bthen\b|\balso\b|\band\b|,)\s*', caseSensitive: false))
         .map((s) => s.trim())
         .where((s) => s.isNotEmpty)
-        .map((s) => s.replaceAllMapped(RegExp(r'__Q(d+)__'), (m) => quoted[int.parse(m.group(1)!)]))
+        .map((s) => s.replaceAllMapped(RegExp(r'__Q(\d+)__'), (m) => quoted[int.parse(m.group(1)!)]))
         .toList();
   }
 
@@ -216,13 +216,13 @@ class OfflineRuleReasoner implements BrainReasoner {
         .toLowerCase()
         .replaceAll(RegExp(r"['’`]+"), '')
         .replaceAll(RegExp(r'[.!?,;:]+'), ' ')
-        .replaceAll(RegExp(r's+'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
     final prefixes = <RegExp>[
-      RegExp(r'^(hey|hi|ok|okay)s+jarviss*'),
-      RegExp(r'^(jarvis|jars+vis|chavis|service)s*'),
-      RegExp(r'^(please|kindly)s+'),
-      RegExp(r'^(can|could|would|will)s+yous+'),
+      RegExp(r'^(hey|hi|ok|okay)\s+jarvis\s*'),
+      RegExp(r'^(jarvis|jar\s+vis|chavis|service)\s*'),
+      RegExp(r'^(please|kindly)\s+'),
+      RegExp(r'^(can|could|would|will)\s+you\s+'),
     ];
     var changed = true;
     while (changed) {
