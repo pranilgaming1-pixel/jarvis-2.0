@@ -107,8 +107,19 @@ jobs:
             tar -xjf "$TMP_DIR/asr.tar.bz2" -C "$TMP_DIR/asr"
             ASR_DIR="$(find "$TMP_DIR/asr" -type f -name tokens.txt -printf '%h\n' | head -n 1)"
             test -n "$ASR_DIR"
-            cp "$(find "$ASR_DIR" -maxdepth 1 -type f -name '*encoder.int8.onnx' | head -n 1)" assets/models/asr/encoder.int8.onnx
-            cp "$(find "$ASR_DIR" -maxdepth 1 -type f -name '*decoder.int8.onnx' | head -n 1)" assets/models/asr/decoder.int8.onnx
+            # Model archive filenames can vary by release; locate encoder/decoder
+            # recursively and prefer quantized files when both variants exist.
+            ASR_ENCODER="$(find "$ASR_DIR" -type f -iname '*encoder*.onnx' | sort | grep -i 'int8' | head -n 1 || true)"
+            ASR_DECODER="$(find "$ASR_DIR" -type f -iname '*decoder*.onnx' | sort | grep -i 'int8' | head -n 1 || true)"
+            if [ -z "$ASR_ENCODER" ]; then ASR_ENCODER="$(find "$ASR_DIR" -type f -iname '*encoder*.onnx' | sort | head -n 1)"; fi
+            if [ -z "$ASR_DECODER" ]; then ASR_DECODER="$(find "$ASR_DIR" -type f -iname '*decoder*.onnx' | sort | head -n 1)"; fi
+            if [ -z "$ASR_ENCODER" ] || [ -z "$ASR_DECODER" ]; then
+              echo "::error::Whisper archive did not contain a recognizable encoder/decoder pair."
+              find "$ASR_DIR" -maxdepth 3 -type f -printf '%P\\n'
+              exit 1
+            fi
+            cp "$ASR_ENCODER" assets/models/asr/encoder.int8.onnx
+            cp "$ASR_DECODER" assets/models/asr/decoder.int8.onnx
             cp "$ASR_DIR/tokens.txt" assets/models/asr/tokens.txt
           fi
 
