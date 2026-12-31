@@ -295,7 +295,7 @@ if not lines:
 
 if lines:
     with open("assets/models/kws/keywords.txt", "w", encoding="utf-8") as out:
-        out.write("\n".join(lines) + "\n")
+        out.write("\\n".join(lines) + "\\n")
 PY
               if [ ! -s assets/models/kws/keywords.txt ] && [ -f "$KWS_DIR/keywords.txt" ]; then
                 cp "$KWS_DIR/keywords.txt" assets/models/kws/keywords.txt

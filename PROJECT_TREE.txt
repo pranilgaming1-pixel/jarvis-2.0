@@ -1,0 +1,86 @@
+jarvis_app/
+├── .github/
+│   └── workflows/
+│       └── build-apk.yml
+├── android/
+│   └── app/
+│       └── src/
+│           └── main/
+│               ├── AndroidManifest.xml
+│               ├── kotlin/
+│               │   └── com/
+│               │       └── jarvis/
+│               │           └── app/
+│               │               ├── MainActivity.kt
+│               │               ├── JarvisAccessibilityService.kt
+│               │               ├── JarvisNotificationListener.kt
+│               │               ├── SkydiveScreenService.kt
+│               │               ├── SkydiveOverlayService.kt
+│               │               └── SocialBridgePlugin.kt
+│               └── res/
+│                   └── xml/
+│                       └── accessibility_service_config.xml
+├── assets/
+│   └── models/
+│       ├── README.txt
+│       ├── vad/
+│       │   └── silero_vad.onnx
+│       ├── kws/
+│       │   ├── encoder.int8.onnx
+│       │   ├── decoder.int8.onnx
+│       │   ├── joiner.int8.onnx
+│       │   ├── tokens.txt
+│       │   └── keywords.txt
+│       ├── asr/
+│       │   ├── encoder.int8.onnx
+│       │   ├── decoder.int8.onnx
+│       │   ├── joiner.int8.onnx
+│       │   └── tokens.txt
+│       └── tts/
+│           ├── model.onnx
+│           ├── tokens.txt
+│           └── espeak-ng-data/
+├── lib/
+│   ├── main.dart
+│   ├── voice/
+│   │   ├── model_asset_helper.dart
+│   │   ├── sherpa_voice_isolate.dart
+│   │   └── sherpa_jarvis_controller.dart
+│   ├── response/
+│   │   ├── jarvis_response_engine.dart
+│   │   └── tts_playback_queue.dart
+│   ├── brain/
+│   │   ├── jarvis_database.dart
+│   │   ├── jarvis_brain_context.dart
+│   │   ├── phone_playbook.dart
+│   │   ├── jarvis_brain_engine.dart
+│   │   ├── jarvis_mind.dart
+│   │   ├── self_healer.dart
+│   │   ├── brain_memory_store.dart
+│   │   ├── tool_registry.dart
+│   │   ├── agent_planner.dart
+│   │   ├── agent_executor.dart
+│   │   ├── jarvis_core_brain.dart
+│   │   ├── gemini_web_brain.dart
+│   │   ├── gemini_live_bridge.dart
+│   │   ├── live_command_interceptor.dart
+│   │   ├── answer_extractor.dart
+│   │   ├── autonomous_skill_brain.dart
+│   │   ├── autonomous_web_learner.dart
+│   │   └── brain_scheduler.dart
+│   ├── skydive/
+│   │   └── skydive_controller.dart
+│   ├── social/
+│   │   └── universal_app_bridge.dart
+│   ├── services/
+│   │   ├── confirmation_gate.dart
+│   │   └── permissions_service.dart
+│   ├── phone/
+│   │   └── phone_brain.dart
+│   ├── router/
+│   │   ├── multi_command_executor.dart
+│   │   ├── hybrid_command_router.dart
+│   │   └── social_brain_router.dart
+│   └── ui/
+│       └── jarvis_orb_screen.dart
+└── pubspec.yaml
