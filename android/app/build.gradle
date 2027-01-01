@@ -15,7 +15,7 @@ android {
     }
 
     kotlinOptions {
-        jvmTarget = '17'
+        jvmTarget = "17"
     }
 
     defaultConfig {
@@ -26,12 +26,13 @@ android {
         versionName flutterVersionName
     }
 
+    // Keep the first verified release build unminified. R8 can be enabled
+    // after native sherpa_onnx and Flutter plugin keep rules are validated.
     buildTypes {
         release {
             signingConfig signingConfigs.debug
-            minifyEnabled true
-            shrinkResources true
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            minifyEnabled false
+            shrinkResources false
         }
         debug {
             minifyEnabled false
@@ -40,9 +41,5 @@ android {
 }
 
 flutter {
-    source '../..'
-}
-
-dependencies {
-    implementation "org.jetbrains.kotlin:kotlin-stdlib:1.9.22"
+    source "../.."
 }
