@@ -639,9 +639,10 @@ class AutonomousSkillBrain {
         if (p6Hit != null) out.add(p6Hit);
       } else if (RegExp(r'\b(prime\s+minister|head\s+of\s+government|chancellor)\b', caseSensitive: false).hasMatch(roleLabel)) {
         final p17List = (claims['P17'] as List<dynamic>?) ?? (claims['P1001'] as List<dynamic>?);
-        final firstJur = (p17List != null && p17List.isNotEmpty)
-            ? p17List.first as Map<String, dynamic>
-            : null;
+        Map<String, dynamic>? firstJur;
+        if (p17List != null && p17List.isNotEmpty) {
+          firstJur = p17List.first as Map<String, dynamic>?;
+        }
         final jurValue = ((firstJur?['mainsnak'] as Map<String, dynamic>?)?['datavalue']
                 as Map<String, dynamic>?)?['value'] as Map<String, dynamic>?;
         final jurId = jurValue?['id'] as String?;
