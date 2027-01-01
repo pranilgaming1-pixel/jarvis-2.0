@@ -431,5 +431,15 @@ test('all Dart and Kotlin files preserve regex escapes and pass compile-safety i
   }
   const phoneBrain = ALL_BLUEPRINT_FILES.find((f) => f.path === 'lib/phone/phone_brain.dart')!;
   assert.equal(phoneBrain.content.includes("const ToggleSettingResult(\n        success: false,\n        aborted: true,\n        message: 'Cancelled after tapping $matchedLabel.'"), false);
+
+  const mainDart = ALL_BLUEPRINT_FILES.find((f) => f.path === 'lib/main.dart')!;
+  assert.ok(mainDart.content.includes('_navigatorKey'));
+  assert.ok(mainDart.content.includes('_runStartupPermissionOnboarding'));
+  assert.ok(mainDart.content.includes('requestMicPermission: _permissionsService.requestMicrophonePermission'));
+
+  const permSvc = ALL_BLUEPRINT_FILES.find((f) => f.path === 'lib/services/permissions_service.dart')!;
+  assert.ok(permSvc.content.includes('_serialized<'));
+  assert.ok(permSvc.content.includes('requestMicrophonePermission()'));
+  assert.ok(permSvc.content.includes('showChecklistIfAnyMissing('));
 });
 

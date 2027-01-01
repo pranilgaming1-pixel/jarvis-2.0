@@ -280,6 +280,10 @@ class _JarvisOrbScreenState extends State<JarvisOrbScreen>
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: <Widget>[
                       GestureDetector(
+                        onTap: (!widget.controller.isInitialized &&
+                                widget.onOpenPermissionsSheet != null)
+                            ? () => widget.onOpenPermissionsSheet!(context)
+                            : null,
                         onLongPress: canEditKey ? _openGeminiKeySheet : null,
                         child: SizedBox(
                           width: 260,

@@ -973,10 +973,12 @@ typedef ResponseTranscriptHandler = Future<JarvisResponsePayload> Function(
 class SherpaJarvisController extends ChangeNotifier {
   final ResponseTranscriptHandler onTranscript;
   final JarvisResponseEngine responseEngine;
+  final Future<bool> Function()? requestMicPermission;
 
   SherpaJarvisController({
     required this.onTranscript,
     required this.responseEngine,
+    this.requestMicPermission,
   });
 
   final AudioRecorder _recorder = AudioRecorder();
@@ -998,48 +1000,61 @@ class SherpaJarvisController extends ChangeNotifier {
   bool _micMuted = false;
   bool _externalLiveActive = false;
   bool _awaitingConfirmation = false;
+  bool _isInitialized = false;
+  bool _initializing = false;
+  bool get isInitialized => _isInitialized;
   Completer<String?>? _activeSynthCompleter;
 
   Future<void> initialize() async {
-    final micStatus = await Permission.microphone.request();
-    if (!micStatus.isGranted) {
-      final denied = responseEngine.permissionDenied(JarvisPermissionType.microphone);
-      _statusLabel = denied.statusLabel;
-      notifyListeners();
-      unawaited(responseEngine.recordResponse(transcript: '[init]', payload: denied));
-      return;
-    }
-
-    final models = await ModelAssetHelper.prepareModels(
-      onProgress: (msg) {
-        _statusLabel = msg;
+    if (_isInitialized || _initializing) return;
+    _initializing = true;
+    try {
+      final granted = requestMicPermission != null
+          ? await requestMicPermission!()
+          : (await Permission.microphone.isGranted ||
+              (await Permission.microphone.request()).isGranted);
+      if (!granted) {
+        final denied = responseEngine.permissionDenied(JarvisPermissionType.microphone);
+        _statusLabel = denied.statusLabel;
         notifyListeners();
-      },
-    );
+        unawaited(responseEngine.recordResponse(transcript: '[init]', payload: denied));
+        return;
+      }
 
-    if (!models.isReady) {
-      final missing = responseEngine.missingModels(models.missingFiles);
-      _statusLabel = missing.statusLabel;
-      notifyListeners();
-      unawaited(responseEngine.recordResponse(transcript: '[init]', payload: missing));
-      return;
+      final models = await ModelAssetHelper.prepareModels(
+        onProgress: (msg) {
+          _statusLabel = msg;
+          notifyListeners();
+        },
+      );
+
+      if (!models.isReady) {
+        final missing = responseEngine.missingModels(models.missingFiles);
+        _statusLabel = missing.statusLabel;
+        notifyListeners();
+        unawaited(responseEngine.recordResponse(transcript: '[init]', payload: missing));
+        return;
+      }
+
+      final tempDir = await getTemporaryDirectory();
+      _isolate = await SherpaVoiceIsolateHandle.spawn(
+        modelPaths: models,
+        tempDirPath: tempDir.path,
+      );
+      _isolateSub = _isolate!.events.listen(_handleIsolateEvent);
+
+      _ttsQueue = TtsPlaybackQueue(
+        synthesizeChunk: _synthesizeViaIsolate,
+        onLockMic: _lockMicForSpeaking,
+        onUnlockMic: _unlockMicToIdle,
+      );
+
+      await _startMicStream();
+      _enterWakeIdle();
+      _isInitialized = true;
+    } finally {
+      _initializing = false;
     }
-
-    final tempDir = await getTemporaryDirectory();
-    _isolate = await SherpaVoiceIsolateHandle.spawn(
-      modelPaths: models,
-      tempDirPath: tempDir.path,
-    );
-    _isolateSub = _isolate!.events.listen(_handleIsolateEvent);
-
-    _ttsQueue = TtsPlaybackQueue(
-      synthesizeChunk: _synthesizeViaIsolate,
-      onLockMic: _lockMicForSpeaking,
-      onUnlockMic: _unlockMicToIdle,
-    );
-
-    await _startMicStream();
-    _enterWakeIdle();
   }
 
   Future<String?> _synthesizeViaIsolate(String sentence, String chunkId) async {

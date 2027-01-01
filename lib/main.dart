@@ -49,6 +49,8 @@ class _JarvisAppState extends State<JarvisApp> with WidgetsBindingObserver {
   static const EventChannel _notifChannel =
       EventChannel('com.jarvis.app/notifications');
 
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+
   late final JarvisBrainEngine _brain;
   late final JarvisResponseEngine _responseEngine;
   late final PhoneBrain _phoneBrain;
@@ -165,11 +167,12 @@ class _JarvisAppState extends State<JarvisApp> with WidgetsBindingObserver {
       responseEngine: _responseEngine,
     );
 
+    _permissionsService = PermissionsService(phoneBrain: _phoneBrain);
     _controller = SherpaJarvisController(
       responseEngine: _responseEngine,
       onTranscript: _handleLocalFirstUtterance,
+      requestMicPermission: _permissionsService.requestMicrophonePermission,
     );
-    _permissionsService = PermissionsService(phoneBrain: _phoneBrain);
     _mind.startHeartbeat();
 
     // Real-time Gemini Live voice bridge that executes local Android tasks via HybridCommandRouter.
@@ -253,13 +256,38 @@ class _JarvisAppState extends State<JarvisApp> with WidgetsBindingObserver {
     unawaited(_phonePlaybook.seedDefaults());
     unawaited(_refreshAccessibilityStatus());
     unawaited(_loadSavedGeminiKey());
-    unawaited(_controller.initialize());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_didRunPermissionOnboarding && mounted) {
         _didRunPermissionOnboarding = true;
-        unawaited(_permissionsService.requestAllOnFirstLaunch(context));
+        unawaited(_runStartupPermissionOnboarding());
       }
     });
+  }
+
+  Future<void> _runStartupPermissionOnboarding() async {
+    // Allow Android Activity & Navigator to finish attaching before requesting permissions.
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    if (!mounted) return;
+
+    await _permissionsService.requestAllStandardPermissions();
+    if (!mounted) return;
+
+    unawaited(_controller.initialize());
+
+    final navContext = _navigatorKey.currentContext;
+    if (navContext != null && navContext.mounted) {
+      await _permissionsService.showChecklistIfAnyMissing(
+        navContext,
+        onPermissionsChanged: _onPermissionsUpdated,
+      );
+    }
+  }
+
+  Future<void> _onPermissionsUpdated() async {
+    await _refreshAccessibilityStatus();
+    if (!_controller.isInitialized) {
+      await _controller.initialize();
+    }
   }
 
   /// Local-First Smart Router entry point with JarvisMind planning, self-questioning,
@@ -346,6 +374,9 @@ class _JarvisAppState extends State<JarvisApp> with WidgetsBindingObserver {
     _mind.setForeground(isForeground);
     if (isForeground) {
       unawaited(_refreshAccessibilityStatus());
+      if (_didRunPermissionOnboarding && !_controller.isInitialized) {
+        unawaited(_controller.initialize());
+      }
     }
   }
 
@@ -361,8 +392,12 @@ class _JarvisAppState extends State<JarvisApp> with WidgetsBindingObserver {
   }
 
   Future<void> _openPermissionsSheet(BuildContext sheetContext) async {
-    await _permissionsService.showPermissionChecklistSheet(sheetContext);
-    await _refreshAccessibilityStatus();
+    final targetContext = _navigatorKey.currentContext ?? sheetContext;
+    await _permissionsService.showPermissionChecklistSheet(
+      targetContext,
+      onPermissionsChanged: _onPermissionsUpdated,
+    );
+    await _onPermissionsUpdated();
   }
 
   Future<void> _toggleLiveVoice() async {
@@ -440,6 +475,7 @@ class _JarvisAppState extends State<JarvisApp> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: _navigatorKey,
       title: 'JARVIS',
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark().copyWith(
