@@ -4,6 +4,7 @@
  */
 
 import { useState } from 'react';
+import { Download } from 'lucide-react';
 import { OrbView } from './components/OrbView';
 import { useGeminiLiveVoice } from './hooks/useGeminiLiveVoice';
 
@@ -28,6 +29,15 @@ export default function App() {
           <span className="text-sm font-semibold tracking-[0.06em] text-[#E3E3E3] sm:text-base">
             JARVIS
           </span>
+          <a
+            href="/api/download-project-zip"
+            download="jarvis-2.0-android-project.zip"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-[#E3E3E3] transition-colors hover:border-[#7B61FF]/60 hover:bg-[#7B61FF]/10 hover:text-white"
+            title="Download complete repaired JARVIS 2.0 Android project ZIP"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Download Project ZIP</span>
+          </a>
         </div>
       </header>
 

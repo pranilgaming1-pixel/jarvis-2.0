@@ -11,6 +11,7 @@ import {
   Type,
 } from '@google/genai';
 import type { FunctionDeclaration, LiveServerMessage } from '@google/genai';
+import JSZip from 'jszip';
 import { WebSocketServer, WebSocket } from 'ws';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -400,6 +401,48 @@ async function startServer(): Promise<void> {
       webSearch: true,
       voices: Array.from(ALLOWED_VOICES),
     });
+  });
+
+  app.get('/api/download-project-zip', async (_req, res) => {
+    try {
+      const zip = new JSZip();
+      const rootDir = __dirname;
+      const ignoreDirs = new Set(['node_modules', '.git', 'dist', '.dart_tool', '.idea', 'build', '.gradle']);
+
+      function addFilesRecursively(currentDir: string, zipFolder: JSZip) {
+        const entries = fs.readdirSync(currentDir, { withFileTypes: true });
+        for (const entry of entries) {
+          if (entry.name.startsWith('.') && entry.name !== '.gitignore' && entry.name !== '.github') continue;
+          if (ignoreDirs.has(entry.name)) continue;
+
+          const fullPath = path.join(currentDir, entry.name);
+          if (entry.isDirectory()) {
+            const subFolder = zipFolder.folder(entry.name);
+            if (subFolder) {
+              addFilesRecursively(fullPath, subFolder);
+            }
+          } else if (entry.isFile()) {
+            const content = fs.readFileSync(fullPath);
+            zipFolder.file(entry.name, content);
+          }
+        }
+      }
+
+      addFilesRecursively(rootDir, zip);
+      const zipBuffer = await zip.generateAsync({
+        type: 'nodebuffer',
+        compression: 'DEFLATE',
+        compressionOptions: { level: 6 },
+      });
+
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', 'attachment; filename="jarvis-2.0-android-project.zip"');
+      res.setHeader('Content-Length', zipBuffer.length);
+      res.send(zipBuffer);
+    } catch (err) {
+      console.error('[server] error generating zip:', err);
+      res.status(500).json({ error: 'Failed to generate project ZIP' });
+    }
   });
 
   if (IS_PROD) {
