@@ -1,150 +1,167 @@
-name: Build JARVIS Release APK
+name: Build JARVIS Android APK
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [main, master]
   pull_request:
-    branches: [ main, master ]
+    branches: [main, master]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build-apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Java 17 (Temurin)
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: Setup Flutter 3.27.1
+      - name: Set up Flutter stable
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: "3.27.1"
           channel: stable
           cache: true
 
-      - name: Ensure Android project scaffold exists
-        run: |
-          if [ ! -f android/gradlew ]; then
-            flutter create --org com.jarvis --project-name jarvis_app .
-          fi
-          if [ -f test/widget_test.dart ] && grep -q 'MyApp' test/widget_test.dart; then
-            rm -f test/widget_test.dart
-          fi
-          rm -rf android/app/src/main/kotlin/com/jarvis/jarvis_app
-          mkdir -p assets/models/vad assets/models/kws assets/models/asr assets/models/tts/espeak-ng-data
-          for f in android/app/build.gradle android/app/build.gradle.kts; do
-            if [ -f "$f" ]; then
-              sed -i -E 's/com\.jarvis\.jarvis_app/com.jarvis.app/g; s/minSdkVersion[[:space:]]+(flutter\.minSdkVersion|[0-9]+)/minSdkVersion 24/g; s/minSdk[[:space:]]*=[[:space:]]*(flutter\.minSdkVersion|[0-9]+)/minSdk = 24/g; s/compileSdkVersion[[:space:]]+(flutter\.compileSdkVersion|[0-9]+)/compileSdkVersion 35/g; s/compileSdk[[:space:]]*=[[:space:]]*(flutter\.compileSdkVersion|[0-9]+)/compileSdk = 35/g' "$f"
-            fi
-          done
-
-      - name: Download offline sherpa_onnx ONNX models (if missing)
+      - name: Restore Android Gradle wrapper
+        shell: bash
         run: |
           set -euo pipefail
-          python3 -m pip install -q sentencepiece || true
-          TMP_DIR="_tmp_models"
+          mkdir -p android/gradle/wrapper
+          if [ ! -s android/gradle/wrapper/gradle-wrapper.jar ]; then
+            flutter create --platforms=android --org com.jarvis --project-name jarvis_wrapper_seed "$RUNNER_TEMP/jarvis_wrapper_seed"
+            cp "$RUNNER_TEMP/jarvis_wrapper_seed/android/gradle/wrapper/gradle-wrapper.jar" android/gradle/wrapper/gradle-wrapper.jar
+          fi
+          if [ ! -s android/gradlew ]; then
+            flutter create --platforms=android --org com.jarvis --project-name jarvis_wrapper_seed "$RUNNER_TEMP/jarvis_wrapper_seed"
+            cp "$RUNNER_TEMP/jarvis_wrapper_seed/android/gradlew" android/gradlew
+          fi
+          chmod +x android/gradlew
+          test -s android/gradle/wrapper/gradle-wrapper.jar
+          test -s android/gradle/wrapper/gradle-wrapper.properties
+
+      - name: Configure local Android SDK paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          FLUTTER_BIN="$(readlink -f "$(command -v flutter)")"
+          FLUTTER_SDK="$(dirname "$(dirname "$FLUTTER_BIN")")"
+          ANDROID_SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          if [ -z "$ANDROID_SDK" ]; then
+            echo "Android SDK path was not provided by the runner."
+            exit 1
+          fi
+          printf 'flutter.sdk=%s\nsdk.dir=%s\n' "$FLUTTER_SDK" "$ANDROID_SDK" > android/local.properties
+          printf 'org.gradle.jvmargs=-Xmx4G -XX:MaxMetaspaceSize=2G -XX:ReservedCodeCacheSize=512m -XX:+HeapDumpOnOutOfMemoryError\nandroid.useAndroidX=true\nandroid.enableJetifier=true\n' > android/gradle.properties
+
+      - name: Verify toolchain
+        run: |
+          flutter --version
+          java -version
+          flutter doctor -v
+
+      - name: Prepare sherpa_onnx model assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p assets/models/vad assets/models/kws assets/models/asr assets/models/tts/espeak-ng-data
+          TMP_DIR="$RUNNER_TEMP/jarvis_models"
           mkdir -p "$TMP_DIR"
 
-          # 1. Silero VAD
           if [ ! -s assets/models/vad/silero_vad.onnx ]; then
-            curl -fsSL -o assets/models/vad/silero_vad.onnx "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx"
+            curl -fL --retry 3 -o assets/models/vad/silero_vad.onnx "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx"
           fi
 
-          # 2. KWS (Zipformer GigaSpeech 3.3M + @jarvis tokens)
           if [ ! -s assets/models/kws/encoder.int8.onnx ] || [ ! -s assets/models/kws/decoder.int8.onnx ] || [ ! -s assets/models/kws/joiner.int8.onnx ] || [ ! -s assets/models/kws/tokens.txt ]; then
-            curl -fsSL -o "$TMP_DIR/kws.tar.bz2" "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2"
+            curl -fL --retry 3 -o "$TMP_DIR/kws.tar.bz2" "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2"
             tar -xjf "$TMP_DIR/kws.tar.bz2" -C "$TMP_DIR"
-            KWS_DIR=$(find "$TMP_DIR" -maxdepth 1 -type d -name "*kws-zipformer*" | head -n 1)
-            cp "$(find "$KWS_DIR" -maxdepth 1 -name 'encoder-*.int8.onnx' | head -n 1)" assets/models/kws/encoder.int8.onnx
-            cp "$(find "$KWS_DIR" -maxdepth 1 -name 'decoder-*.int8.onnx' | head -n 1)" assets/models/kws/decoder.int8.onnx
-            cp "$(find "$KWS_DIR" -maxdepth 1 -name 'joiner-*.int8.onnx' | head -n 1)" assets/models/kws/joiner.int8.onnx
+            KWS_DIR="$(find "$TMP_DIR" -mindepth 1 -maxdepth 1 -type d -name '*kws-zipformer*' -print -quit)"
+            test -n "$KWS_DIR"
+            cp "$(find "$KWS_DIR" -maxdepth 1 -name 'encoder-*.int8.onnx' -print -quit)" assets/models/kws/encoder.int8.onnx
+            cp "$(find "$KWS_DIR" -maxdepth 1 -name 'decoder-*.int8.onnx' -print -quit)" assets/models/kws/decoder.int8.onnx
+            cp "$(find "$KWS_DIR" -maxdepth 1 -name 'joiner-*.int8.onnx' -print -quit)" assets/models/kws/joiner.int8.onnx
             cp "$KWS_DIR/tokens.txt" assets/models/kws/tokens.txt
-            if [ ! -s assets/models/kws/keywords.txt ]; then
-              BPE_FILE="$KWS_DIR/bpe.model" python3 -c 'import textwrap; exec(textwrap.dedent(r"""
-                import os
-                valid_tokens = set()
-                with open("assets/models/kws/tokens.txt", "r", encoding="utf-8") as fh:
-                    for line in fh:
-                        parts = line.strip().split()
-                        if parts:
-                            valid_tokens.add(parts[0])
-                lines = []
-                bpe_file = os.environ.get("BPE_FILE", "")
-                if bpe_file and os.path.exists(bpe_file):
-                    try:
-                        import sentencepiece as spm
-                        sp = spm.SentencePieceProcessor()
-                        sp.load(bpe_file)
-                        for phrase in ("JARVIS", "HEY JARVIS"):
-                            pieces = sp.encode(phrase, out_type=str)
-                            if pieces and all(tok in valid_tokens for tok in pieces):
-                                lines.append(" ".join(pieces) + " @jarvis")
-                    except Exception:
-                        pass
-                if not lines:
-                    fallback = ["▁J", "AR", "V", "IS"]
-                    if all(tok in valid_tokens for tok in fallback):
-                        lines.append(" ".join(fallback) + " @jarvis")
-                if lines:
-                    with open("assets/models/kws/keywords.txt", "w", encoding="utf-8") as out:
-                        out.write("\n".join(lines) + "\n")
-                """))'
-              if [ ! -s assets/models/kws/keywords.txt ] && [ -f "$KWS_DIR/keywords.txt" ]; then
-                cp "$KWS_DIR/keywords.txt" assets/models/kws/keywords.txt
-              fi
+            if [ -s "$KWS_DIR/keywords.txt" ]; then
+              cp "$KWS_DIR/keywords.txt" assets/models/kws/keywords.txt
+            else
+              python3 -m pip install -q sentencepiece
+              BPE_FILE="$KWS_DIR/bpe.model" python3 - <<'PY'
+          import os
+          import sentencepiece as spm
+          token_file = "assets/models/kws/tokens.txt"
+          valid = {line.split()[0] for line in open(token_file, encoding="utf-8") if line.split()}
+          model = os.environ["BPE_FILE"]
+          lines = []
+          if os.path.isfile(model):
+              processor = spm.SentencePieceProcessor(model_file=model)
+              for phrase in ("JARVIS", "HEY JARVIS"):
+                  pieces = processor.encode(phrase, out_type=str)
+                  if pieces and all(piece in valid for piece in pieces):
+                      lines.append(" ".join(pieces) + " @jarvis")
+          if not lines:
+              fallback = ["▁J", "AR", "V", "IS"]
+              if all(piece in valid for piece in fallback):
+                  lines.append(" ".join(fallback) + " @jarvis")
+          if not lines:
+              raise SystemExit("Could not create a valid JARVIS keyword entry for the downloaded KWS tokens.")
+          with open("assets/models/kws/keywords.txt", "w", encoding="utf-8") as output:
+              output.write("\n".join(lines) + "\n")
+          PY
             fi
           fi
 
-          # 3. Offline ASR (Whisper tiny.en int8; no joiner.int8.onnx triggers Whisper mode)
           if [ ! -s assets/models/asr/encoder.int8.onnx ] || [ ! -s assets/models/asr/decoder.int8.onnx ] || [ ! -s assets/models/asr/tokens.txt ]; then
-            curl -fsSL -o "$TMP_DIR/asr.tar.bz2" "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.en.tar.bz2"
+            curl -fL --retry 3 -o "$TMP_DIR/asr.tar.bz2" "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.en.tar.bz2"
             tar -xjf "$TMP_DIR/asr.tar.bz2" -C "$TMP_DIR"
-            ASR_DIR=$(find "$TMP_DIR" -maxdepth 1 -type d -name "*whisper-tiny*" | head -n 1)
-            cp "$(find "$ASR_DIR" -maxdepth 1 -name '*encoder.int8.onnx' | head -n 1)" assets/models/asr/encoder.int8.onnx
-            cp "$(find "$ASR_DIR" -maxdepth 1 -name '*decoder.int8.onnx' | head -n 1)" assets/models/asr/decoder.int8.onnx
-            cp "$(find "$ASR_DIR" -maxdepth 1 -name '*tokens.txt' | head -n 1)" assets/models/asr/tokens.txt
+            ASR_DIR="$(find "$TMP_DIR" -mindepth 1 -maxdepth 1 -type d -name '*whisper-tiny*' -print -quit)"
+            test -n "$ASR_DIR"
+            cp "$(find "$ASR_DIR" -maxdepth 1 -name '*encoder.int8.onnx' -print -quit)" assets/models/asr/encoder.int8.onnx
+            cp "$(find "$ASR_DIR" -maxdepth 1 -name '*decoder.int8.onnx' -print -quit)" assets/models/asr/decoder.int8.onnx
+            cp "$(find "$ASR_DIR" -maxdepth 1 -name '*tokens.txt' -print -quit)" assets/models/asr/tokens.txt
           fi
 
-          # 4. Offline TTS (Piper VITS en_US lessac-medium + espeak-ng-data)
-          if [ ! -s assets/models/tts/model.onnx ] || [ ! -s assets/models/tts/tokens.txt ] || [ -z "$(ls -A assets/models/tts/espeak-ng-data 2>/dev/null)" ]; then
-            curl -fsSL -o "$TMP_DIR/tts.tar.bz2" "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-lessac-medium.tar.bz2"
+          if [ ! -s assets/models/tts/model.onnx ] || [ ! -s assets/models/tts/tokens.txt ] || [ -z "$(find assets/models/tts/espeak-ng-data -mindepth 1 -print -quit)" ]; then
+            curl -fL --retry 3 -o "$TMP_DIR/tts.tar.bz2" "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-lessac-medium.tar.bz2"
             tar -xjf "$TMP_DIR/tts.tar.bz2" -C "$TMP_DIR"
-            TTS_DIR=$(find "$TMP_DIR" -maxdepth 1 -type d -name "*vits-piper*" | head -n 1)
-            cp "$(find "$TTS_DIR" -maxdepth 1 -name '*.onnx' | head -n 1)" assets/models/tts/model.onnx
+            TTS_DIR="$(find "$TMP_DIR" -mindepth 1 -maxdepth 1 -type d -name '*vits-piper*' -print -quit)"
+            test -n "$TTS_DIR"
+            cp "$(find "$TTS_DIR" -maxdepth 1 -name '*.onnx' -print -quit)" assets/models/tts/model.onnx
             cp "$TTS_DIR/tokens.txt" assets/models/tts/tokens.txt
-            cp -r "$TTS_DIR/espeak-ng-data/"* assets/models/tts/espeak-ng-data/
+            cp -a "$TTS_DIR/espeak-ng-data/." assets/models/tts/espeak-ng-data/
           fi
 
-          rm -rf "$TMP_DIR"
-
-      - name: Install Dart dependencies
+      - name: Resolve Flutter dependencies
         run: flutter pub get
 
-      - name: Run Dart static analyzer
+      - name: Analyze Dart sources
         run: flutter analyze lib --no-fatal-infos --no-fatal-warnings
 
       - name: Build release APK
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        shell: bash
         run: |
-          if [ -z "$GEMINI_API_KEY" ]; then
-            echo "::warning::GEMINI_API_KEY secret is empty — APK will fall back to free web search unless a key is entered via the top-right key icon."
-            flutter build apk --release
-          else
-            # Equivalent inline form: flutter build apk --release --dart-define=GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}
+          set -euo pipefail
+          if [ -n "$GEMINI_API_KEY" ]; then
             flutter build apk --release --dart-define=GEMINI_API_KEY="$GEMINI_API_KEY"
+          else
+            echo "::warning::GEMINI_API_KEY is not configured. The app must allow a key to be entered in its settings."
+            flutter build apk --release
           fi
+          test -s build/app/outputs/flutter-apk/app-release.apk
 
-      - name: Upload JARVIS release APK artifact
+      - name: Upload installable APK
         uses: actions/upload-artifact@v4
         with:
-          name: jarvis-full-release-apk
+          name: jarvis-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
           retention-days: 30
