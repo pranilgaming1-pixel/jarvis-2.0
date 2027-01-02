@@ -73,7 +73,7 @@ class _JarvisAppState extends State<JarvisApp> with WidgetsBindingObserver {
   late final PermissionsService _permissionsService;
   StreamSubscription<dynamic>? _notifSub;
   String _geminiKeySource = _geminiApiKey.trim().isNotEmpty ? 'build' : 'none';
-  String _activeEngineMode = 'LOCAL';
+  String _activeEngineMode = 'LIVE';
   bool _accessibilityEnabled = false;
   bool _backgroundActive = false;
   bool _floatingOrbActive = false;
@@ -179,8 +179,8 @@ class _JarvisAppState extends State<JarvisApp> with WidgetsBindingObserver {
     );
     _mind.startHeartbeat();
 
-    // Real-time Gemini Live voice bridge that executes local Android tasks via HybridCommandRouter.
-    // Automatically falls back to offline SherpaJarvisController when offline or toggled off.
+    // 100% Gemini Live voice bridge: streams 16 kHz mic PCM directly to WebSocket,
+    // plays 24 kHz PCM responses, and runs Android/Skydive tools with instant toolResponse.
     _liveBridge = GeminiLiveBridge(
       hybridRouter: _hybridRouter,
       phoneBrain: _phoneBrain,
@@ -188,15 +188,31 @@ class _JarvisAppState extends State<JarvisApp> with WidgetsBindingObserver {
       gate: _gate,
       selfHealer: _selfHealer,
       apiKeyProvider: () => _geminiBrain.apiKey,
-      onLocalSpeak: _controller.speakExternalConfirmation,
+      onRmsChanged: _controller.setLiveRms,
       onFallbackToOffline: () {
         if (_skydive.isActive) {
           unawaited(_skydive.stopSkydive(haltLiveTurn: false));
         }
-        unawaited(_controller.resumeFromExternalLive());
+        _controller.syncFromLive(
+          state: JarvisVoiceState.wakeIdle,
+          statusLabel: _liveBridge.statusLabel,
+          rms: 0.0,
+        );
         if (mounted) setState(() {});
       },
     )..addListener(() {
+        final mappedState = switch (_liveBridge.state) {
+          GeminiLiveState.idle => JarvisVoiceState.wakeIdle,
+          GeminiLiveState.connecting => JarvisVoiceState.localTranscribe,
+          GeminiLiveState.listening => JarvisVoiceState.commandCapture,
+          GeminiLiveState.speaking => JarvisVoiceState.speakingLocked,
+          GeminiLiveState.error => JarvisVoiceState.wakeIdle,
+        };
+        _controller.syncFromLive(
+          state: mappedState,
+          statusLabel: _liveBridge.statusLabel,
+          rms: _liveBridge.rms,
+        );
         if (mounted) setState(() {});
       });
 
@@ -213,7 +229,6 @@ class _JarvisAppState extends State<JarvisApp> with WidgetsBindingObserver {
           return true;
         }
         await _controller.resumeFromExternalLive();
-        if (mounted) setState(() => _activeEngineMode = 'LOCAL');
         return false;
       },
       onForwardScreenFrame: (base64Jpeg) async {
@@ -282,6 +297,26 @@ class _JarvisAppState extends State<JarvisApp> with WidgetsBindingObserver {
     });
   }
 
+  Future<void> _startLiveIfReady() async {
+    if (!mounted || _liveBridge.isRunning) return;
+    if (!_controller.isInitialized) {
+      final ready = await _controller.initialize();
+      if (!ready) return;
+    }
+    if (_geminiBrain.apiKey.trim().isEmpty) {
+      _controller.setStatusLabel('Add Gemini API key to start');
+      return;
+    }
+    await _controller.pauseForExternalLive();
+    final ok = await _liveBridge.start();
+    if (mounted) {
+      setState(() => _activeEngineMode = 'LIVE');
+    }
+    if (!ok) {
+      _controller.setStatusLabel(_liveBridge.statusLabel);
+    }
+  }
+
   Future<void> _runStartupPermissionOnboarding() async {
     // Allow Android Activity & Navigator to finish attaching before requesting permissions.
     await Future<void>.delayed(const Duration(milliseconds: 200));
@@ -290,7 +325,7 @@ class _JarvisAppState extends State<JarvisApp> with WidgetsBindingObserver {
     await _permissionsService.requestAllStandardPermissions();
     if (!mounted) return;
 
-    unawaited(_controller.initialize());
+    unawaited(_startLiveIfReady());
 
     final navContext = _navigatorKey.currentContext;
     if (navContext != null && navContext.mounted) {
@@ -303,9 +338,7 @@ class _JarvisAppState extends State<JarvisApp> with WidgetsBindingObserver {
 
   Future<void> _onPermissionsUpdated() async {
     await _refreshAccessibilityStatus();
-    if (!_controller.isInitialized) {
-      await _controller.initialize();
-    }
+    await _startLiveIfReady();
   }
 
   /// Local-First Smart Router entry point with JarvisMind planning, self-questioning,
@@ -407,8 +440,8 @@ class _JarvisAppState extends State<JarvisApp> with WidgetsBindingObserver {
     _mind.setForeground(isForeground);
     if (isForeground) {
       unawaited(_refreshAccessibilityStatus());
-      if (_didRunPermissionOnboarding && !_controller.isInitialized) {
-        unawaited(_controller.initialize());
+      if (_didRunPermissionOnboarding && !_liveBridge.isRunning) {
+        unawaited(_startLiveIfReady());
       }
     }
   }
@@ -476,18 +509,15 @@ class _JarvisAppState extends State<JarvisApp> with WidgetsBindingObserver {
       if (_skydive.isActive) {
         await _skydive.stopSkydive(haltLiveTurn: false);
       }
-      await _liveBridge.stop(notifyOfflineFallback: true);
-      if (mounted) setState(() => _activeEngineMode = 'LOCAL');
+      await _liveBridge.stop(
+        notifyOfflineFallback: false,
+        clearResumptionHandle: true,
+        label: 'Live Voice paused',
+      );
+      if (mounted) setState(() => _activeEngineMode = 'LIVE');
       return;
     }
-    await _controller.pauseForExternalLive();
-    final started = await _liveBridge.start();
-    if (!started) {
-      await _controller.resumeFromExternalLive();
-      if (mounted) setState(() => _activeEngineMode = 'LOCAL');
-    } else if (mounted) {
-      setState(() => _activeEngineMode = 'LIVE');
-    }
+    await _startLiveIfReady();
   }
 
   Future<void> _toggleSkydive() async {
@@ -506,6 +536,9 @@ class _JarvisAppState extends State<JarvisApp> with WidgetsBindingObserver {
     if (mounted) {
       setState(() => _geminiKeySource = _geminiBrain.keySource);
     }
+    if (_didRunPermissionOnboarding && _geminiBrain.apiKey.trim().isNotEmpty) {
+      unawaited(_startLiveIfReady());
+    }
   }
 
   Future<void> _saveGeminiKey(String apiKey) async {
@@ -514,6 +547,7 @@ class _JarvisAppState extends State<JarvisApp> with WidgetsBindingObserver {
     if (mounted) {
       setState(() => _geminiKeySource = _geminiBrain.keySource);
     }
+    unawaited(_startLiveIfReady());
   }
 
   Future<void> _clearGeminiKey() async {
@@ -523,7 +557,13 @@ class _JarvisAppState extends State<JarvisApp> with WidgetsBindingObserver {
       await _skydive.stopSkydive(haltLiveTurn: false);
     }
     if (_liveBridge.isRunning) {
-      await _liveBridge.stop(notifyOfflineFallback: true);
+      await _liveBridge.stop(
+        notifyOfflineFallback: false,
+        clearResumptionHandle: true,
+        label: 'Add Gemini API key to start',
+      );
+    } else {
+      _controller.setStatusLabel('Add Gemini API key to start');
     }
     if (mounted) {
       setState(() => _geminiKeySource = _geminiBrain.keySource);

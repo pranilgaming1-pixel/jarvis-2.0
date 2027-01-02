@@ -38,7 +38,7 @@ android {
     }
 
     // Keep the first verified release build unminified. R8 can be enabled
-    // after native sherpa_onnx and Flutter plugin keep rules are validated.
+    // after Flutter plugin keep rules are validated.
     buildTypes {
         release {
             signingConfig signingConfigs.debug

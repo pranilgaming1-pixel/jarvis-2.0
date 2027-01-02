@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
@@ -88,6 +89,7 @@ class GeminiLiveBridge extends ChangeNotifier {
   final String voiceName;
   final void Function()? onFallbackToOffline;
   final Future<void> Function(String spokenText)? onLocalSpeak;
+  void Function(double rms)? onRmsChanged;
   Future<bool> Function(double xNorm, double yNorm, String label)? onHighlightElement;
   Future<void> Function()? onClearAnnotations;
   void Function(String caption)? onSkydiveCaption;
@@ -98,16 +100,28 @@ class GeminiLiveBridge extends ChangeNotifier {
   StreamSubscription<dynamic>? _socketSub;
   StreamSubscription<Uint8List>? _micSub;
   Completer<void>? _setupCompleter;
+  Timer? _speakingResetTimer;
+  Timer? _reconnectTimer;
+  Future<void> _pcmFeedChain = Future<void>.value();
+
+  static const int _speakerTailGuardMs = 250;
+  static const int _maxReconnectAttempts = 4;
 
   GeminiLiveState _state = GeminiLiveState.idle;
-  String _statusLabel = 'Offline voice ready';
+  String _statusLabel = 'Live Voice ready';
+  String _activeSystemInstruction = baseSystemInstructionText;
+  String? _resumptionHandle;
   String _lastInputTranscript = '';
   String _lastOutputTranscript = '';
   String _pendingUserTurn = '';
   String _pendingAssistantTurn = '';
+  double _rms = 0.0;
   bool _pcmInitialized = false;
   bool _running = false;
   bool _setupComplete = false;
+  bool _reconnecting = false;
+  bool _manualStop = false;
+  bool _isSpeakingAudio = false;
   bool _toolCalledThisTurn = false;
   bool _suppressCurrentGeminiTurn = false;
   bool _localCommandDispatchedThisTurn = false;
@@ -115,7 +129,10 @@ class GeminiLiveBridge extends ChangeNotifier {
   bool _disposed = false;
   int _activeToolCalls = 0;
   int _toolGeneration = 0;
+  int _queuedAudioEndMs = 0;
+  int _reconnectAttempts = 0;
   int _screenFramesSent = 0;
+  int _lastRmsNotifyMs = 0;
 
   GeminiLiveBridge({
     required this.hybridRouter,
@@ -130,6 +147,7 @@ class GeminiLiveBridge extends ChangeNotifier {
     this.voiceName = 'Zephyr',
     this.onFallbackToOffline,
     this.onLocalSpeak,
+    this.onRmsChanged,
     this.onHighlightElement,
     this.onClearAnnotations,
     this.onSkydiveCaption,
@@ -149,23 +167,31 @@ class GeminiLiveBridge extends ChangeNotifier {
     phoneBrain.requestAbortToggle();
     unawaited(phoneBrain.cancelGesturesAndHideCursor());
     unawaited(_resetPlaybackBuffer());
-    if (_running) {
+    if (_running && !_reconnecting) {
       _setState(GeminiLiveState.listening, 'Live Voice listening...');
     }
   }
 
   GeminiLiveState get state => _state;
   bool get isRunning => _running;
+  bool get isReconnecting => _reconnecting;
+  bool get isSpeakerBusy =>
+      _isSpeakingAudio ||
+      DateTime.now().millisecondsSinceEpoch < _queuedAudioEndMs + _speakerTailGuardMs;
+  bool get isMicPaused => _activeToolCalls > 0 || isSpeakerBusy || _reconnecting;
+  double get rms => _rms;
+  String? get resumptionHandle => _resumptionHandle;
   String get statusLabel => _statusLabel;
   String get lastInputTranscript => _lastInputTranscript;
   String get lastOutputTranscript => _lastOutputTranscript;
 
-  /// Builds the exact BidiGenerateContent setup payload with saved memory + recent turns injected.
-  /// Omits thinkingConfig so default/MINIMAL thinking fires synchronous toolCall reliably.
+  /// Builds the exact BidiGenerateContent setup payload with saved memory, recent turns,
+  /// and sessionResumption handle injected. Omits thinkingConfig so toolCall fires reliably.
   Map<String, dynamic> buildSetupPayload({String? systemInstruction}) {
     final resolvedInstruction = (systemInstruction != null && systemInstruction.trim().isNotEmpty)
         ? systemInstruction.trim()
         : baseSystemInstructionText;
+    final resumeHandle = _resumptionHandle;
 
     return <String, dynamic>{
       'setup': <String, dynamic>{
@@ -180,6 +206,9 @@ class GeminiLiveBridge extends ChangeNotifier {
             },
           },
         },
+        'sessionResumption': (resumeHandle != null && resumeHandle.isNotEmpty)
+            ? <String, dynamic>{'handle': resumeHandle}
+            : <String, dynamic>{},
         'systemInstruction': <String, dynamic>{
           'parts': <Map<String, String>>[
             <String, String>{'text': resolvedInstruction},
@@ -519,7 +548,7 @@ class GeminiLiveBridge extends ChangeNotifier {
     final apiKey = apiKeyProvider().trim();
     if (apiKey.isEmpty) {
       debugPrint('GEMINI_KEY_MISSING: Gemini Live requires a GEMINI_API_KEY.');
-      _setState(GeminiLiveState.idle, 'No API key — using offline voice');
+      _setState(GeminiLiveState.idle, 'Add Gemini API key to start');
       onFallbackToOffline?.call();
       return false;
     }
@@ -532,7 +561,12 @@ class GeminiLiveBridge extends ChangeNotifier {
       return false;
     }
 
+    _manualStop = false;
     _stopping = false;
+    _reconnecting = false;
+    _reconnectAttempts = 0;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
     _lastInputTranscript = '';
     _lastOutputTranscript = '';
     _setState(GeminiLiveState.connecting, 'Connecting Live Voice...');
@@ -540,55 +574,15 @@ class GeminiLiveBridge extends ChangeNotifier {
     try {
       await _ensurePcmOutputReady();
 
-      final uri = Uri(
-        scheme: 'wss',
-        host: _liveEndpointHost,
-        path: _liveEndpointPath,
-      );
-
-      final socket = await WebSocket.connect(
-        uri.toString(),
-        headers: <String, dynamic>{
-          'x-goog-api-key': apiKey,
-        },
-      ).timeout(const Duration(seconds: 12));
-
-      if (_stopping || _disposed) {
-        await socket.close();
-        return false;
-      }
-
-      _socket = socket;
-      _running = true;
-      _setupComplete = false;
-      _toolCalledThisTurn = false;
-      _setupCompleter = Completer<void>();
-
-      _socketSub = socket.listen(
-        _handleSocketFrame,
-        onError: (Object err) {
-          debugPrint('LIVE_ERR: socket_error=$err');
-          unawaited(_handleUnexpectedDisconnect('Live error — offline fallback'));
-        },
-        onDone: () {
-          if (!_stopping) {
-            unawaited(_handleUnexpectedDisconnect('Live closed — offline fallback'));
-          }
-        },
-        cancelOnError: false,
-      );
-
       final memoryPrompt = await brainContext.buildSystemPrompt(
         baseInstruction: baseSystemInstructionText,
       );
       final playbookSummary = await phonePlaybook.buildPlaybookSummary(limit: 16);
-      final enrichedInstruction = playbookSummary.isEmpty
+      _activeSystemInstruction = playbookSummary.isEmpty
           ? memoryPrompt
           : '$memoryPrompt\n\n$playbookSummary';
-      _sendJson(buildSetupPayload(systemInstruction: enrichedInstruction));
-      debugPrint('LIVE_SETUP_SENT: model=$model tools=16');
-      await _setupCompleter!.future.timeout(const Duration(seconds: 10));
 
+      await _openLiveSocket(apiKey);
       if (!_running || !_setupComplete || _stopping || _disposed) return false;
 
       await _startMicStream();
@@ -596,9 +590,59 @@ class GeminiLiveBridge extends ChangeNotifier {
       return true;
     } catch (err) {
       debugPrint('LIVE_ERR: start_failed=$err');
-      await stop(notifyOfflineFallback: true, label: 'Offline — using local voice');
+      await stop(
+        notifyOfflineFallback: true,
+        clearResumptionHandle: false,
+        label: 'Live connection failed — tap mic to retry',
+      );
       return false;
     }
+  }
+
+  Future<void> _openLiveSocket(String apiKey) async {
+    final uri = Uri(
+      scheme: 'wss',
+      host: _liveEndpointHost,
+      path: _liveEndpointPath,
+    );
+
+    final socket = await WebSocket.connect(
+      uri.toString(),
+      headers: <String, dynamic>{
+        'x-goog-api-key': apiKey,
+      },
+    ).timeout(const Duration(seconds: 12));
+
+    if (_stopping || _manualStop || _disposed) {
+      await socket.close();
+      return;
+    }
+
+    _socket = socket;
+    _running = true;
+    _setupComplete = false;
+    _toolCalledThisTurn = false;
+    _setupCompleter = Completer<void>();
+
+    _socketSub = socket.listen(
+      _handleSocketFrame,
+      onError: (Object err) {
+        debugPrint('LIVE_ERR: socket_error=$err');
+        unawaited(_handleUnexpectedDisconnect('socket_error'));
+      },
+      onDone: () {
+        if (!_stopping && !_manualStop && !_reconnecting) {
+          unawaited(_handleUnexpectedDisconnect('socket_closed'));
+        }
+      },
+      cancelOnError: false,
+    );
+
+    _sendJson(buildSetupPayload(systemInstruction: _activeSystemInstruction));
+    debugPrint(
+      'LIVE_SETUP_SENT: model=$model tools=16 resume=${_resumptionHandle != null}',
+    );
+    await _setupCompleter!.future.timeout(const Duration(seconds: 10));
   }
 
   Future<void> _ensurePcmOutputReady() async {
@@ -620,6 +664,9 @@ class GeminiLiveBridge extends ChangeNotifier {
         encoder: AudioEncoder.pcm16bits,
         sampleRate: inputSampleRateHz,
         numChannels: 1,
+        autoGain: true,
+        echoCancel: true,
+        noiseSuppress: true,
         androidConfig: AndroidRecordConfig(
           audioSource: AndroidAudioSource.voiceCommunication,
         ),
@@ -628,9 +675,16 @@ class GeminiLiveBridge extends ChangeNotifier {
 
     _micSub = stream.listen(
       (Uint8List pcmBytes) {
-        if (!_running || !_setupComplete || _stopping || _activeToolCalls > 0 || pcmBytes.isEmpty) {
+        if (!_running ||
+            !_setupComplete ||
+            _stopping ||
+            _reconnecting ||
+            _activeToolCalls > 0 ||
+            isSpeakerBusy ||
+            pcmBytes.isEmpty) {
           return;
         }
+        _updateMicRms(pcmBytes);
         _sendJson(<String, dynamic>{
           'realtimeInput': <String, dynamic>{
             'audio': <String, dynamic>{
@@ -644,6 +698,23 @@ class GeminiLiveBridge extends ChangeNotifier {
         debugPrint('LIVE_ERR: mic_stream_error=$err');
       },
     );
+  }
+
+  void _updateMicRms(Uint8List pcmBytes) {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (nowMs - _lastRmsNotifyMs < 60) return;
+    final evenLen = pcmBytes.length - (pcmBytes.length % 2);
+    if (evenLen <= 0) return;
+    final data = ByteData.sublistView(pcmBytes, 0, evenLen);
+    final count = evenLen ~/ 2;
+    double sumSq = 0;
+    for (var i = 0; i < count; i++) {
+      final sample = data.getInt16(i * 2, Endian.little) / 32768.0;
+      sumSq += sample * sample;
+    }
+    _rms = (math.sqrt(sumSq / count) * 3.2).clamp(0.0, 1.0);
+    _lastRmsNotifyMs = nowMs;
+    onRmsChanged?.call(_rms);
   }
 
   void _handleSocketFrame(dynamic rawFrame) {
@@ -668,6 +739,24 @@ class GeminiLiveBridge extends ChangeNotifier {
       return;
     }
 
+    final resumptionUpdate = message['sessionResumptionUpdate'];
+    if (resumptionUpdate is Map<String, dynamic>) {
+      final resumable = resumptionUpdate['resumable'] == true;
+      final newHandle = (resumptionUpdate['newHandle'] ?? '').toString().trim();
+      if (resumable && newHandle.isNotEmpty) {
+        _resumptionHandle = newHandle;
+        debugPrint('LIVE_RESUMPTION_HANDLE: saved len=${newHandle.length}');
+      }
+    }
+
+    final goAway = message['goAway'] ?? message['GoAway'];
+    if (goAway is Map<String, dynamic>) {
+      final timeLeft = (goAway['timeLeft'] ?? '').toString();
+      debugPrint('LIVE_GO_AWAY: timeLeft=$timeLeft hasHandle=${_resumptionHandle != null}');
+      unawaited(_reconnectWithResumeHandle(reason: 'goAway'));
+      return;
+    }
+
     if (message.containsKey('setupComplete')) {
       _setupComplete = true;
       debugPrint('LIVE_SETUP_COMPLETE: model=$model tool=$openAnyAppToolName');
@@ -683,7 +772,7 @@ class GeminiLiveBridge extends ChangeNotifier {
       final functionCalls = toolCall['functionCalls'];
       if (functionCalls is List<dynamic> && functionCalls.isNotEmpty) {
         _toolCalledThisTurn = true;
-        // Dispatch asynchronously so 16 kHz mic capture & 24 kHz audio playback never stall.
+        // Mic PCM is gated immediately via _activeToolCalls until toolResponse is sent.
         unawaited(_handleFunctionCalls(functionCalls));
       }
     }
@@ -698,22 +787,23 @@ class GeminiLiveBridge extends ChangeNotifier {
     final generation = _toolGeneration;
     final responses = <Map<String, dynamic>>[];
 
-    for (final rawCall in calls) {
-      if (generation != _toolGeneration || !_running || _stopping || _disposed) {
-        debugPrint('LIVE_TOOL_CANCELLED: instant_stop_override');
-        return;
-      }
-      if (rawCall is! Map<String, dynamic>) continue;
-      final callId = (rawCall['id'] ?? '').toString();
-      final callName = (rawCall['name'] ?? '').toString();
-      final args = rawCall['args'] is Map<String, dynamic>
-          ? rawCall['args'] as Map<String, dynamic>
-          : const <String, dynamic>{};
+    _activeToolCalls++;
+    try {
+      for (final rawCall in calls) {
+        if (generation != _toolGeneration || !_running || _stopping || _disposed) {
+          debugPrint('LIVE_TOOL_CANCELLED: instant_stop_override');
+          return;
+        }
+        if (rawCall is! Map<String, dynamic>) continue;
+        final callId = (rawCall['id'] ?? '').toString();
+        final callName = (rawCall['name'] ?? '').toString();
+        final args = rawCall['args'] is Map<String, dynamic>
+            ? rawCall['args'] as Map<String, dynamic>
+            : const <String, dynamic>{};
 
-      _activeToolCalls++;
-      debugPrint('LIVE_TOOL_CALL: $callName ${json.encode(args)} (mic paused)');
-      String resultText;
-      try {
+        debugPrint('LIVE_TOOL_CALL: $callName ${json.encode(args)} (mic paused)');
+        String resultText;
+        try {
         if (callName == openAnyAppToolName) {
           final appName = (args['app_name'] ?? '').toString().trim();
           final healer = selfHealer;
@@ -900,8 +990,6 @@ class GeminiLiveBridge extends ChangeNotifier {
       } catch (err) {
         resultText = 'Tool "$callName" failed: $err';
         debugPrint('LIVE_TOOL_ERR: "$resultText"');
-      } finally {
-        _activeToolCalls = (_activeToolCalls - 1).clamp(0, 99);
       }
 
       responses.add(<String, dynamic>{
@@ -921,6 +1009,9 @@ class GeminiLiveBridge extends ChangeNotifier {
       },
     });
     debugPrint('LIVE_TOOL_RESPONSE_SENT: count=${responses.length} (mic resumed)');
+    } finally {
+      _activeToolCalls = (_activeToolCalls - 1).clamp(0, 99);
+    }
   }
 
   void _handleServerContent(Map<String, dynamic> serverContent) {
@@ -1006,15 +1097,15 @@ class GeminiLiveBridge extends ChangeNotifier {
         _pendingAssistantTurn = '';
         unawaited(JarvisDatabase.logTurn('assistant', assistantMsg));
       }
-      if (_activeToolCalls == 0) {
+      if (_activeToolCalls == 0 && !isSpeakerBusy) {
         _setState(GeminiLiveState.listening, 'Live Voice listening...');
       }
     }
   }
 
-  /// Dual-System local intercept: mutes/flushes Gemini's current 24 kHz turn immediately,
-  /// executes the command locally, speaks via sherpa_onnx TTS, and syncs context over the
-  /// same open WebSocket without disconnecting or changing the live UI state.
+  /// Dual-System local intercept: flushes the current Gemini 24 kHz turn immediately,
+  /// executes the command locally, and syncs context over the same open WebSocket
+  /// without disconnecting or invoking offline voice models.
   Future<void> _handleInterceptedLocalCommand(String transcript) async {
     final cleaned = transcript.trim();
     if (cleaned.isEmpty || _localCommandDispatchedThisTurn) return;
@@ -1088,19 +1179,71 @@ class GeminiLiveBridge extends ChangeNotifier {
       if (evenLen <= 0) return;
       final byteData = ByteData.sublistView(rawBytes, 0, evenLen);
       final samples = Int16List(evenLen ~/ 2);
+      double sumSq = 0;
       for (var i = 0; i < samples.length; i++) {
-        samples[i] = byteData.getInt16(i * 2, Endian.little);
+        final s = byteData.getInt16(i * 2, Endian.little);
+        samples[i] = s;
+        final norm = s / 32768.0;
+        sumSq += norm * norm;
       }
+
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final chunkDurationMs = ((samples.length * 1000) / outputSampleRateHz).ceil();
+      _queuedAudioEndMs =
+          (nowMs > _queuedAudioEndMs ? nowMs : _queuedAudioEndMs) + chunkDurationMs;
+      _isSpeakingAudio = true;
+
+      _rms = (math.sqrt(sumSq / samples.length) * 2.8).clamp(0.0, 1.0);
+      onRmsChanged?.call(_rms);
+
       if (_state != GeminiLiveState.speaking) {
         _setState(GeminiLiveState.speaking, 'JARVIS speaking...');
       }
-      unawaited(FlutterPcmSound.feed(PcmArrayInt16.fromList(samples)));
+
+      final pcmChunk = PcmArrayInt16.fromList(samples);
+      // Chain feeds serially so incoming 24 kHz chunks play smoothly without overlapping.
+      _pcmFeedChain = _pcmFeedChain.then((_) async {
+        if (!_pcmInitialized || _stopping || _disposed || _suppressCurrentGeminiTurn) {
+          return;
+        }
+        await FlutterPcmSound.feed(pcmChunk);
+      }).catchError((Object err) {
+        debugPrint('LIVE_ERR: audio_feed_failed=$err');
+      });
+
+      _scheduleSpeakingEndCheck();
     } catch (err) {
       debugPrint('LIVE_ERR: audio_decode_failed=$err');
     }
   }
 
+  void _scheduleSpeakingEndCheck() {
+    _speakingResetTimer?.cancel();
+    final remainingMs =
+        (_queuedAudioEndMs + _speakerTailGuardMs) - DateTime.now().millisecondsSinceEpoch;
+    final waitMs = remainingMs > 40 ? remainingMs : 40;
+    _speakingResetTimer = Timer(Duration(milliseconds: waitMs), () {
+      if (_disposed || _stopping) return;
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      if (nowMs < _queuedAudioEndMs + _speakerTailGuardMs) {
+        _scheduleSpeakingEndCheck();
+        return;
+      }
+      _isSpeakingAudio = false;
+      _rms = 0.0;
+      onRmsChanged?.call(0.0);
+      if (_running && !_reconnecting && _activeToolCalls == 0 && _state == GeminiLiveState.speaking) {
+        _setState(GeminiLiveState.listening, 'Live Voice listening...');
+      }
+    });
+  }
+
   Future<void> _resetPlaybackBuffer() async {
+    _speakingResetTimer?.cancel();
+    _speakingResetTimer = null;
+    _queuedAudioEndMs = 0;
+    _isSpeakingAudio = false;
+    _pcmFeedChain = Future<void>.value();
     if (!_pcmInitialized) return;
     try {
       await FlutterPcmSound.release();
@@ -1152,24 +1295,122 @@ class GeminiLiveBridge extends ChangeNotifier {
     }
   }
 
-  Future<void> _handleUnexpectedDisconnect(String label) async {
-    if (_stopping || _disposed) return;
-    debugPrint('LIVE_FALLBACK_OFFLINE: $label');
-    await stop(notifyOfflineFallback: true, label: label);
+  Future<void> _handleUnexpectedDisconnect(String reason) async {
+    if (_stopping || _disposed || _manualStop || _reconnecting) return;
+    debugPrint('LIVE_DISCONNECT: reason=$reason hasHandle=${_resumptionHandle != null}');
+    if (_reconnectAttempts < _maxReconnectAttempts) {
+      await _reconnectWithResumeHandle(reason: reason);
+      return;
+    }
+    await stop(
+      notifyOfflineFallback: true,
+      clearResumptionHandle: false,
+      label: 'Live connection lost — tap mic to retry',
+    );
+  }
+
+  Future<void> _reconnectWithResumeHandle({required String reason}) async {
+    if (_reconnecting || _manualStop || _stopping || _disposed) return;
+
+    final apiKey = apiKeyProvider().trim();
+    if (apiKey.isEmpty) {
+      await stop(notifyOfflineFallback: true, label: 'Add Gemini API key to start');
+      return;
+    }
+
+    _reconnecting = true;
+    _setupComplete = false;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    _setState(GeminiLiveState.connecting, 'Refreshing Live session...');
+    debugPrint(
+      'LIVE_RECONNECTING: reason=$reason attempt=${_reconnectAttempts + 1} hasHandle=${_resumptionHandle != null}',
+    );
+
+    final pendingSetup = _setupCompleter;
+    _setupCompleter = null;
+    if (pendingSetup != null && !pendingSetup.isCompleted) {
+      pendingSetup.completeError(StateError('Reconnecting Live session ($reason).'));
+    }
+
+    await _socketSub?.cancel();
+    _socketSub = null;
+    final oldSocket = _socket;
+    _socket = null;
+    if (oldSocket != null) {
+      try {
+        await oldSocket.close();
+      } catch (_) {}
+    }
+
+    if (_manualStop || _stopping || _disposed) {
+      _reconnecting = false;
+      return;
+    }
+
+    try {
+      await _ensurePcmOutputReady();
+      await _openLiveSocket(apiKey);
+      if (!_running || !_setupComplete || _manualStop || _stopping || _disposed) {
+        _reconnecting = false;
+        return;
+      }
+      if (_micSub == null) {
+        await _startMicStream();
+      }
+      _reconnectAttempts = 0;
+      _reconnecting = false;
+      debugPrint('LIVE_RECONNECT_OK: reason=$reason');
+      _setState(
+        isSpeakerBusy ? GeminiLiveState.speaking : GeminiLiveState.listening,
+        isSpeakerBusy ? 'JARVIS speaking...' : 'Live Voice listening...',
+      );
+    } catch (err) {
+      _reconnectAttempts++;
+      _reconnecting = false;
+      debugPrint('LIVE_RECONNECT_ERR: attempt=$_reconnectAttempts err=$err');
+      if (_manualStop || _stopping || _disposed) return;
+      if (_reconnectAttempts <= _maxReconnectAttempts) {
+        final delayMs = 600 * _reconnectAttempts;
+        _reconnectTimer = Timer(Duration(milliseconds: delayMs), () {
+          unawaited(_reconnectWithResumeHandle(reason: 'retry_$_reconnectAttempts'));
+        });
+      } else {
+        await stop(
+          notifyOfflineFallback: true,
+          clearResumptionHandle: false,
+          label: 'Live connection lost — tap mic to retry',
+        );
+      }
+    }
   }
 
   Future<void> stop({
     bool notifyOfflineFallback = false,
-    String label = 'Offline voice ready',
+    bool clearResumptionHandle = true,
+    String label = 'Live Voice paused',
   }) async {
     if (_stopping) return;
     _stopping = true;
+    _manualStop = notifyOfflineFallback == false;
+    _reconnecting = false;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    _speakingResetTimer?.cancel();
+    _speakingResetTimer = null;
+    _queuedAudioEndMs = 0;
+    _isSpeakingAudio = false;
+    _pcmFeedChain = Future<void>.value();
     _running = false;
     _setupComplete = false;
     _toolCalledThisTurn = false;
     _localCommandDispatchedThisTurn = false;
     _suppressCurrentGeminiTurn = false;
     _activeToolCalls = 0;
+    _rms = 0.0;
+    if (clearResumptionHandle) {
+      _resumptionHandle = null;
+    }
     unawaited(phoneBrain.cancelGesturesAndHideCursor());
     interceptor.resetTurn();
 
@@ -1210,6 +1451,7 @@ class GeminiLiveBridge extends ChangeNotifier {
 
     _stopping = false;
     if (!_disposed) {
+      onRmsChanged?.call(0.0);
       _setState(GeminiLiveState.idle, label);
       if (notifyOfflineFallback) {
         onFallbackToOffline?.call();
@@ -1282,6 +1524,9 @@ class GeminiLiveBridge extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _manualStop = true;
+    _reconnectTimer?.cancel();
+    _speakingResetTimer?.cancel();
     interceptor.dispose();
     unawaited(stop());
     _recorder.dispose();

@@ -1,5 +1,5 @@
 name: jarvis_app
-description: 100% offline-first, zero-button hands-free Android AI assistant powered by sherpa_onnx.
+description: Real-time hands-free Android AI assistant powered directly by Gemini Live WebSocket.
 publish_to: "none"
 version: 1.0.0+1
 
@@ -9,11 +9,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  sherpa_onnx: ^2.0.4
   record: ^5.2.0
-  audioplayers: ^6.1.0
   flutter_pcm_sound: ^3.1.8
-  path_provider: ^2.1.4
   path: ^1.9.0
   permission_handler: ^11.3.1
   sqflite: ^2.3.3+1
@@ -27,9 +24,3 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
-  assets:
-    - assets/models/vad/
-    - assets/models/kws/
-    - assets/models/asr/
-    - assets/models/tts/
-    - assets/models/tts/espeak-ng-data/

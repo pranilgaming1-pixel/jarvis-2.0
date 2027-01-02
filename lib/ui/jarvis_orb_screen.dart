@@ -82,7 +82,7 @@ class _JarvisOrbScreenState extends State<JarvisOrbScreen>
       case 'build':
         return 'Using build-time key (--dart-define).';
       default:
-        return 'Not set — using free web search fallback.';
+        return 'Not set — add key to enable Gemini Live voice.';
     }
   }
 
@@ -288,10 +288,16 @@ class _JarvisOrbScreenState extends State<JarvisOrbScreen>
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: <Widget>[
                       GestureDetector(
-                        onTap: (!widget.controller.isInitialized &&
-                                widget.onOpenPermissionsSheet != null)
-                            ? () => widget.onOpenPermissionsSheet!(context)
-                            : null,
+                        onTap: () {
+                          if (!widget.controller.isInitialized &&
+                              widget.onOpenPermissionsSheet != null) {
+                            widget.onOpenPermissionsSheet!(context);
+                          } else if (!hasKey && canEditKey) {
+                            _openGeminiKeySheet();
+                          } else if (widget.onToggleLive != null) {
+                            widget.onToggleLive!();
+                          }
+                        },
                         onLongPress: canEditKey ? _openGeminiKeySheet : null,
                         child: SizedBox(
                           width: 260,
@@ -538,7 +544,7 @@ class _JarvisOrbScreenState extends State<JarvisOrbScreen>
                           ),
                         if (widget.onToggleLive != null && hasKey)
                           IconButton(
-                            tooltip: widget.liveActive ? 'Switch to offline voice' : 'Start Gemini Live voice',
+                            tooltip: widget.liveActive ? 'Pause Gemini Live voice' : 'Start Gemini Live voice',
                             onPressed: widget.onToggleLive,
                             icon: Icon(
                               widget.liveActive ? Icons.graphic_eq_rounded : Icons.mic_none_rounded,
