@@ -34,7 +34,7 @@ class SkydiveScreenService : Service() {
         const val EXTRA_RESULT_DATA = "result_data"
         private const val CHANNEL_ID = "jarvis_skydive_channel"
         private const val NOTIFICATION_ID = 4201
-        private const val MIN_FRAME_INTERVAL_MS = 700L
+        private const val MIN_FRAME_INTERVAL_MS = 1000L
         private const val TARGET_WIDTH_PX = 720
         private const val JPEG_QUALITY = 60
 
@@ -154,7 +154,12 @@ class SkydiveScreenService : Service() {
         stopCaptureInternal(notifyHost = false)
 
         val projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        val projection = projectionManager.getMediaProjection(resultCode, data) ?: run {
+        val projection = try {
+            projectionManager.getMediaProjection(resultCode, data)
+        } catch (_: SecurityException) {
+            null
+        } ?: run {
+            stopCaptureInternal(notifyHost = true)
             stopSelf()
             return
         }

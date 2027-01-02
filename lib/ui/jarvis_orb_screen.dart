@@ -14,9 +14,13 @@ class JarvisOrbScreen extends StatefulWidget {
   final String liveStatusLabel;
   final bool skydiveActive;
   final String skydiveStatusLabel;
+  final bool backgroundActive;
+  final bool floatingOrbActive;
   final bool accessibilityEnabled;
   final Future<void> Function()? onOpenAccessibilitySettings;
   final Future<void> Function(BuildContext context)? onOpenPermissionsSheet;
+  final Future<void> Function()? onToggleBackground;
+  final Future<void> Function()? onToggleFloatingOrb;
   final Future<void> Function()? onToggleLive;
   final Future<void> Function()? onToggleSkydive;
   final Future<void> Function()? onCycleSkydiveColor;
@@ -33,9 +37,13 @@ class JarvisOrbScreen extends StatefulWidget {
     this.liveStatusLabel = '',
     this.skydiveActive = false,
     this.skydiveStatusLabel = '',
+    this.backgroundActive = false,
+    this.floatingOrbActive = false,
     this.accessibilityEnabled = false,
     this.onOpenAccessibilitySettings,
     this.onOpenPermissionsSheet,
+    this.onToggleBackground,
+    this.onToggleFloatingOrb,
     this.onToggleLive,
     this.onToggleSkydive,
     this.onCycleSkydiveColor,
@@ -488,13 +496,46 @@ class _JarvisOrbScreenState extends State<JarvisOrbScreen>
                     ],
                   ),
                 ),
-                if ((widget.onToggleLive != null && hasKey) || widget.onToggleSkydive != null)
+                if ((widget.onToggleLive != null && hasKey) ||
+                    widget.onToggleSkydive != null ||
+                    widget.onToggleBackground != null ||
+                    widget.onToggleFloatingOrb != null)
                   Positioned(
                     top: 12,
                     left: 12,
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
+                        if (widget.onToggleBackground != null)
+                          IconButton(
+                            tooltip: widget.backgroundActive
+                                ? 'Stop background listening'
+                                : 'Start background listening',
+                            onPressed: widget.onToggleBackground,
+                            icon: Icon(
+                              widget.backgroundActive
+                                  ? Icons.hearing_rounded
+                                  : Icons.hearing_disabled_rounded,
+                              size: 21,
+                              color: widget.backgroundActive
+                                  ? const Color(0xFF81C995)
+                                  : const Color(0xFF9AA0A6),
+                            ),
+                          ),
+                        if (widget.onToggleFloatingOrb != null)
+                          IconButton(
+                            tooltip: widget.floatingOrbActive
+                                ? 'Hide floating orb'
+                                : 'Show floating orb over apps',
+                            onPressed: widget.onToggleFloatingOrb,
+                            icon: Icon(
+                              Icons.bubble_chart_rounded,
+                              size: 21,
+                              color: widget.floatingOrbActive
+                                  ? const Color(0xFF7B61FF)
+                                  : const Color(0xFF9AA0A6),
+                            ),
+                          ),
                         if (widget.onToggleLive != null && hasKey)
                           IconButton(
                             tooltip: widget.liveActive ? 'Switch to offline voice' : 'Start Gemini Live voice',

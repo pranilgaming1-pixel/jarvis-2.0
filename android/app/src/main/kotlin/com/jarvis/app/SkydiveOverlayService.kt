@@ -251,7 +251,9 @@ class SkydiveOverlayService : Service() {
                 cornerRadius = dp(999f).toFloat()
                 setColor(Color.parseColor("#EA4335"))
             }
+            isClickable = true
             setOnClickListener {
+                clearAllHighlights()
                 onStopButtonListener?.invoke()
             }
         }

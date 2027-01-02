@@ -182,6 +182,7 @@ class SkydiveController extends ChangeNotifier {
     _statusCaption = 'Skydive stopped';
     selfHealer?.requestAbort();
     phoneBrain.requestAbortToggle();
+    unawaited(phoneBrain.cancelGesturesAndHideCursor());
     if (haltLiveTurn) {
       onInstantStop?.call();
     }

@@ -52,6 +52,15 @@ export default function App() {
           liveOutputTranscript={liveVoice.outputTranscript}
           liveSearchingQuery={liveVoice.searchingQuery}
           liveSources={liveVoice.sources}
+          phoneActions={liveVoice.phoneActions}
+          onRecordPhoneAction={liveVoice.recordPhoneAction}
+          onDismissPhoneAction={liveVoice.dismissPhoneAction}
+          skydiveActive={liveVoice.skydiveActive}
+          skydiveCaption={liveVoice.skydiveCaption}
+          skydiveHighlights={liveVoice.skydiveHighlights}
+          skydiveCursor={liveVoice.skydiveCursor}
+          onStartSkydive={() => void liveVoice.startSkydive()}
+          onStopSkydive={liveVoice.stopSkydive}
           liveError={liveVoice.error}
           liveConfigured={liveVoice.configured}
           onOrbClick={() => void handleOrbClick()}

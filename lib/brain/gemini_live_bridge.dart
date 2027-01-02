@@ -38,6 +38,9 @@ class GeminiLiveBridge extends ChangeNotifier {
   static const String runPhoneActionToolName = 'run_phone_action';
   static const String learnPhoneSkillToolName = 'learn_phone_skill';
   static const String tapPointToolName = 'tap_point';
+  static const String doubleTapToolName = 'double_tap';
+  static const String longPressToolName = 'long_press';
+  static const String dragOrSwipeToolName = 'drag_or_swipe';
   static const String typeTextToolName = 'type_text';
   static const String scrollScreenToolName = 'scroll_screen';
   static const String highlightElementToolName = 'highlight_element';
@@ -53,7 +56,8 @@ class GeminiLiveBridge extends ChangeNotifier {
       'toggle a setting, or perform a phone action, you MUST immediately call open_any_app, '
       'open_any_setting, or execute_phone_command BEFORE speaking. '
       'Whenever live Skydive screen frames are streaming, you can see the phone screen in real time: '
-      'call tap_point(x_norm, y_norm) with normalized 0.0-1.0 coordinates, type_text(text) for focused inputs, '
+      'call tap_point(x_norm, y_norm), double_tap(x_norm, y_norm), long_press(x_norm, y_norm, duration_ms), '
+      'drag_or_swipe(x1, y1, x2, y2, duration_ms), type_text(text, press_enter), '
       'and scroll_screen(direction) with up/down/left/right to operate any UI directly. '
       'When guiding or teaching the user where to tap without clicking for them, call highlight_element(x_norm, y_norm, label) '
       'and clear_annotations() when moving to a new step. '
@@ -110,6 +114,7 @@ class GeminiLiveBridge extends ChangeNotifier {
   bool _stopping = false;
   bool _disposed = false;
   int _activeToolCalls = 0;
+  int _toolGeneration = 0;
   int _screenFramesSent = 0;
 
   GeminiLiveBridge({
@@ -138,8 +143,11 @@ class GeminiLiveBridge extends ChangeNotifier {
   /// Immediately mutes and flushes the current Gemini Live audio turn for the kill switch.
   void interruptCurrentTurn() {
     _suppressCurrentGeminiTurn = true;
+    _toolGeneration++;
+    _activeToolCalls = 0;
     selfHealer?.requestAbort();
     phoneBrain.requestAbortToggle();
+    unawaited(phoneBrain.cancelGesturesAndHideCursor());
     unawaited(_resetPlaybackBuffer());
     if (_running) {
       _setState(GeminiLiveState.listening, 'Live Voice listening...');
@@ -331,8 +339,8 @@ class GeminiLiveBridge extends ChangeNotifier {
               <String, dynamic>{
                 'name': tapPointToolName,
                 'description':
-                    'Taps normalized Android screen coordinates (x_norm, y_norm from 0.0 to 1.0) using '
-                    'AccessibilityService.dispatchGesture() during live Skydive screen control.',
+                    'Smoothly moves the visible virtual cursor to normalized coordinates (x_norm, y_norm from 0.0 to 1.0), '
+                    'flashes a ripple, and dispatches a 50ms tap via AccessibilityService.dispatchGesture().',
                 'parameters': <String, dynamic>{
                   'type': 'OBJECT',
                   'properties': <String, dynamic>{
@@ -349,14 +357,94 @@ class GeminiLiveBridge extends ChangeNotifier {
                 },
               },
               <String, dynamic>{
+                'name': doubleTapToolName,
+                'description':
+                    'Moves the visible virtual cursor to (x_norm, y_norm) and dispatches two 50ms taps 100ms apart.',
+                'parameters': <String, dynamic>{
+                  'type': 'OBJECT',
+                  'properties': <String, dynamic>{
+                    'x_norm': <String, dynamic>{
+                      'type': 'NUMBER',
+                      'description': 'Horizontal normalized coordinate from 0.0 (left) to 1.0 (right).',
+                    },
+                    'y_norm': <String, dynamic>{
+                      'type': 'NUMBER',
+                      'description': 'Vertical normalized coordinate from 0.0 (top) to 1.0 (bottom).',
+                    },
+                  },
+                  'required': const <String>['x_norm', 'y_norm'],
+                },
+              },
+              <String, dynamic>{
+                'name': longPressToolName,
+                'description':
+                    'Moves the visible virtual cursor to (x_norm, y_norm) and dispatches a press (default 600ms).',
+                'parameters': <String, dynamic>{
+                  'type': 'OBJECT',
+                  'properties': <String, dynamic>{
+                    'x_norm': <String, dynamic>{
+                      'type': 'NUMBER',
+                      'description': 'Horizontal normalized coordinate from 0.0 (left) to 1.0 (right).',
+                    },
+                    'y_norm': <String, dynamic>{
+                      'type': 'NUMBER',
+                      'description': 'Vertical normalized coordinate from 0.0 (top) to 1.0 (bottom).',
+                    },
+                    'duration_ms': <String, dynamic>{
+                      'type': 'INTEGER',
+                      'description': 'Press duration in milliseconds (default 600).',
+                    },
+                  },
+                  'required': const <String>['x_norm', 'y_norm'],
+                },
+              },
+              <String, dynamic>{
+                'name': dragOrSwipeToolName,
+                'description':
+                    'Moves the visible virtual cursor along a smooth path from (x1, y1) to (x2, y2) '
+                    'while dispatching a drag/swipe gesture.',
+                'parameters': <String, dynamic>{
+                  'type': 'OBJECT',
+                  'properties': <String, dynamic>{
+                    'x1': <String, dynamic>{
+                      'type': 'NUMBER',
+                      'description': 'Start horizontal normalized coordinate (0.0 to 1.0).',
+                    },
+                    'y1': <String, dynamic>{
+                      'type': 'NUMBER',
+                      'description': 'Start vertical normalized coordinate (0.0 to 1.0).',
+                    },
+                    'x2': <String, dynamic>{
+                      'type': 'NUMBER',
+                      'description': 'End horizontal normalized coordinate (0.0 to 1.0).',
+                    },
+                    'y2': <String, dynamic>{
+                      'type': 'NUMBER',
+                      'description': 'End vertical normalized coordinate (0.0 to 1.0).',
+                    },
+                    'duration_ms': <String, dynamic>{
+                      'type': 'INTEGER',
+                      'description': 'Gesture duration in milliseconds (default 350).',
+                    },
+                  },
+                  'required': const <String>['x1', 'y1', 'x2', 'y2'],
+                },
+              },
+              <String, dynamic>{
                 'name': typeTextToolName,
-                'description': 'Types text directly into the currently focused Android input field.',
+                'description':
+                    'Types text into the currently focused Android input field via ACTION_SET_TEXT '
+                    '(with clipboard paste fallback) and optionally presses Enter/Search.',
                 'parameters': <String, dynamic>{
                   'type': 'OBJECT',
                   'properties': <String, dynamic>{
                     'text': <String, dynamic>{
                       'type': 'STRING',
                       'description': 'Text to insert into the active editable field.',
+                    },
+                    'press_enter': <String, dynamic>{
+                      'type': 'BOOLEAN',
+                      'description': 'Whether to press Enter/Search/Send after typing (default false).',
                     },
                   },
                   'required': const <String>['text'],
@@ -498,7 +586,7 @@ class GeminiLiveBridge extends ChangeNotifier {
           ? memoryPrompt
           : '$memoryPrompt\n\n$playbookSummary';
       _sendJson(buildSetupPayload(systemInstruction: enrichedInstruction));
-      debugPrint('LIVE_SETUP_SENT: model=$model tools=13');
+      debugPrint('LIVE_SETUP_SENT: model=$model tools=16');
       await _setupCompleter!.future.timeout(const Duration(seconds: 10));
 
       if (!_running || !_setupComplete || _stopping || _disposed) return false;
@@ -540,7 +628,9 @@ class GeminiLiveBridge extends ChangeNotifier {
 
     _micSub = stream.listen(
       (Uint8List pcmBytes) {
-        if (!_running || !_setupComplete || _stopping || pcmBytes.isEmpty) return;
+        if (!_running || !_setupComplete || _stopping || _activeToolCalls > 0 || pcmBytes.isEmpty) {
+          return;
+        }
         _sendJson(<String, dynamic>{
           'realtimeInput': <String, dynamic>{
             'audio': <String, dynamic>{
@@ -605,9 +695,14 @@ class GeminiLiveBridge extends ChangeNotifier {
   }
 
   Future<void> _handleFunctionCalls(List<dynamic> calls) async {
+    final generation = _toolGeneration;
     final responses = <Map<String, dynamic>>[];
 
     for (final rawCall in calls) {
+      if (generation != _toolGeneration || !_running || _stopping || _disposed) {
+        debugPrint('LIVE_TOOL_CANCELLED: instant_stop_override');
+        return;
+      }
       if (rawCall is! Map<String, dynamic>) continue;
       final callId = (rawCall['id'] ?? '').toString();
       final callName = (rawCall['name'] ?? '').toString();
@@ -616,7 +711,7 @@ class GeminiLiveBridge extends ChangeNotifier {
           : const <String, dynamic>{};
 
       _activeToolCalls++;
-      debugPrint('LIVE_TOOL_CALL: $callName ${json.encode(args)}');
+      debugPrint('LIVE_TOOL_CALL: $callName ${json.encode(args)} (mic paused)');
       String resultText;
       try {
         if (callName == openAnyAppToolName) {
@@ -708,24 +803,69 @@ class GeminiLiveBridge extends ChangeNotifier {
           final xNorm = (args['x_norm'] as num?)?.toDouble() ?? -1.0;
           final yNorm = (args['y_norm'] as num?)?.toDouble() ?? -1.0;
           if (xNorm < 0.0 || xNorm > 1.0 || yNorm < 0.0 || yNorm > 1.0) {
-            resultText = 'Coordinates x_norm and y_norm must be between 0.0 and 1.0.';
+            resultText = 'error: x_norm and y_norm must be between 0.0 and 1.0';
           } else {
             onSkydiveCaption?.call('Tapping screen...');
             final ok = await phoneBrain.tapPoint(xNorm, yNorm);
             resultText = ok
-                ? 'Tapped normalized point ($xNorm, $yNorm).'
-                : 'Could not tap normalized point ($xNorm, $yNorm). Ensure Accessibility Control is enabled.';
+                ? 'ok'
+                : 'error: tap_point failed — ensure Accessibility Control is enabled';
+          }
+        } else if (callName == doubleTapToolName) {
+          final xNorm = (args['x_norm'] as num?)?.toDouble() ?? -1.0;
+          final yNorm = (args['y_norm'] as num?)?.toDouble() ?? -1.0;
+          if (xNorm < 0.0 || xNorm > 1.0 || yNorm < 0.0 || yNorm > 1.0) {
+            resultText = 'error: x_norm and y_norm must be between 0.0 and 1.0';
+          } else {
+            onSkydiveCaption?.call('Double tapping...');
+            final ok = await phoneBrain.doubleTap(xNorm, yNorm);
+            resultText = ok
+                ? 'ok'
+                : 'error: double_tap failed — ensure Accessibility Control is enabled';
+          }
+        } else if (callName == longPressToolName) {
+          final xNorm = (args['x_norm'] as num?)?.toDouble() ?? -1.0;
+          final yNorm = (args['y_norm'] as num?)?.toDouble() ?? -1.0;
+          final durationMs = (args['duration_ms'] as num?)?.toInt() ?? 600;
+          if (xNorm < 0.0 || xNorm > 1.0 || yNorm < 0.0 || yNorm > 1.0) {
+            resultText = 'error: x_norm and y_norm must be between 0.0 and 1.0';
+          } else {
+            onSkydiveCaption?.call('Long pressing...');
+            final ok = await phoneBrain.longPress(xNorm, yNorm, durationMs: durationMs);
+            resultText = ok
+                ? 'ok'
+                : 'error: long_press failed — ensure Accessibility Control is enabled';
+          }
+        } else if (callName == dragOrSwipeToolName) {
+          final x1 = (args['x1'] as num?)?.toDouble() ?? -1.0;
+          final y1 = (args['y1'] as num?)?.toDouble() ?? -1.0;
+          final x2 = (args['x2'] as num?)?.toDouble() ?? -1.0;
+          final y2 = (args['y2'] as num?)?.toDouble() ?? -1.0;
+          final durationMs = (args['duration_ms'] as num?)?.toInt() ?? 350;
+          if (x1 < 0.0 || x1 > 1.0 || y1 < 0.0 || y1 > 1.0 ||
+              x2 < 0.0 || x2 > 1.0 || y2 < 0.0 || y2 > 1.0) {
+            resultText = 'error: x1, y1, x2, y2 must be between 0.0 and 1.0';
+          } else {
+            onSkydiveCaption?.call('Swiping screen...');
+            final ok = await phoneBrain.dragOrSwipe(
+              x1,
+              y1,
+              x2,
+              y2,
+              durationMs: durationMs,
+            );
+            resultText = ok
+                ? 'ok'
+                : 'error: drag_or_swipe failed — ensure Accessibility Control is enabled';
           }
         } else if (callName == typeTextToolName) {
           final text = (args['text'] ?? '').toString();
+          final pressEnter = args['press_enter'] == true;
           onSkydiveCaption?.call('Typing text...');
-          final healer = selfHealer;
-          if (healer != null) {
-            resultText = (await healer.healTypeText(text)).spokenMessage;
-          } else {
-            final ok = await phoneBrain.typeText(text);
-            resultText = ok ? 'Typed "$text".' : 'No editable input field focused.';
-          }
+          final ok = await phoneBrain.typeText(text, pressEnter: pressEnter);
+          resultText = ok
+              ? 'ok'
+              : 'error: no editable input field focused or ACTION_SET_TEXT/paste failed';
         } else if (callName == scrollScreenToolName) {
           final direction = (args['direction'] ?? 'down').toString().trim().toLowerCase();
           onSkydiveCaption?.call('Scrolling $direction...');
@@ -771,13 +911,16 @@ class GeminiLiveBridge extends ChangeNotifier {
       });
     }
 
-    if (responses.isEmpty || !_running || _stopping || _disposed) return;
+    if (generation != _toolGeneration || responses.isEmpty || !_running || _stopping || _disposed) {
+      return;
+    }
 
     _sendJson(<String, dynamic>{
       'toolResponse': <String, dynamic>{
         'functionResponses': responses,
       },
     });
+    debugPrint('LIVE_TOOL_RESPONSE_SENT: count=${responses.length} (mic resumed)');
   }
 
   void _handleServerContent(Map<String, dynamic> serverContent) {
@@ -790,6 +933,7 @@ class GeminiLiveBridge extends ChangeNotifier {
         final lower = text.toLowerCase();
         if (RegExp(r'\b(stop|cancel|abort)\b').hasMatch(lower)) {
           phoneBrain.requestAbortToggle();
+          unawaited(phoneBrain.cancelGesturesAndHideCursor());
           onStopRequested?.call();
         }
         interceptor.pushChunk(
@@ -1026,6 +1170,7 @@ class GeminiLiveBridge extends ChangeNotifier {
     _localCommandDispatchedThisTurn = false;
     _suppressCurrentGeminiTurn = false;
     _activeToolCalls = 0;
+    unawaited(phoneBrain.cancelGesturesAndHideCursor());
     interceptor.resetTurn();
 
     final pendingSetup = _setupCompleter;

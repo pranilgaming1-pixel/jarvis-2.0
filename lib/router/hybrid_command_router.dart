@@ -107,16 +107,16 @@ class HybridCommandRouter {
     if (brainContext.parseOfflineIntent(norm) != null) {
       return true;
     }
-    if (RegExp(r'^(?:open|launch|start|tap|click|press|type|send|reply|message|dm|set\s+(?:an\s+)?alarm)\b').hasMatch(norm)) {
+    if (RegExp(r'^(?:open|launch|start|tap|click|press|type|send|reply|message|dm|call|dial|set\s+(?:an?\s+)?(?:alarm|timer|brightness|volume|screen timeout))\b').hasMatch(norm)) {
       return true;
     }
     if (RegExp(
-      r'^(?:turn on|turn off|enable|disable|switch on|switch off)\s+(?:the\s+)?(?:flashlight|torch|light|wi[\s-]?fi|bluetooth|hotspot|tethering|mobile data|cellular|airplane mode|flight mode|dark mode|dark theme|brightness|battery saver|power saver|location|do not disturb|dnd|vibration|sound|volume|accessibility|phone control)\b',
+      r'^(?:turn on|turn off|enable|disable|switch on|switch off)\s+(?:the\s+)?(?:flashlight|torch|light|wi[\s-]?fi|bluetooth|hotspot|tethering|mobile data|cellular|airplane mode|flight mode|dark mode|dark theme|brightness|auto[\s-]?brightness|auto[\s-]?rotate|rotation|battery saver|power saver|location|do not disturb|dnd|vibration|sound|volume|accessibility|phone control|nfc|night light)\b',
     ).hasMatch(norm)) {
       return true;
     }
     if (RegExp(
-      r'\b(volume up|volume down|louder|quieter|mute|unmute|silence|battery level|battery percent|how much battery|screenshot|lock screen|lock the phone|go home|go back|recent apps|recents|notifications|quick settings|scroll down|scroll up|scroll left|scroll right|swipe down|swipe up|swipe left|swipe right|enable accessibility|turn on accessibility|phone control settings|what time is it|current time|whats the date|todays date|what day is today|date today)\b',
+      r'\b(volume up|volume down|louder|quieter|mute|unmute|silence|silent mode|vibrate mode|normal mode|ring mode|brightness up|brightness down|battery level|battery percent|how much battery|screenshot|lock screen|lock the phone|go home|go back|recent apps|recents|notifications|quick settings|scroll down|scroll up|scroll left|scroll right|swipe down|swipe up|swipe left|swipe right|enable accessibility|turn on accessibility|phone control settings|what time is it|current time|whats the date|todays date|what day is today|date today)\b',
     ).hasMatch(norm)) {
       return true;
     }
@@ -271,7 +271,145 @@ class HybridCommandRouter {
       return const StepRouteOutput(tier: 'tier1', spokenResponse: 'Flashlight turned off.');
     }
 
-    // Tier 1: Volume & battery
+    // Tier 1: Volume percent / stream, ringer mode, brightness, auto-rotate, timeout, timer, dial, battery
+    final volumePercentMatch = RegExp(
+      r'\bset\s+(?:(media|music|ring|ringer|ringtone|alarm|notification|notifications|call)\s+)?volume\s+(?:to\s+)?(\d{1,3})\s*%?\b',
+    ).firstMatch(norm);
+    if (volumePercentMatch != null) {
+      final stream = (volumePercentMatch.group(1) ?? 'music').trim();
+      final pct = int.parse(volumePercentMatch.group(2)!).clamp(0, 100);
+      await phoneBrain.setStreamVolume(stream, pct);
+      return StepRouteOutput(tier: 'tier1', spokenResponse: 'Set $stream volume to $pct percent.');
+    }
+    if (RegExp(r'\b(silent mode|set (?:phone|ringer) to silent)\b').hasMatch(norm)) {
+      final res = await phoneBrain.setRingerMode('silent');
+      return StepRouteOutput(
+        tier: 'tier1',
+        spokenResponse: res == 'NEEDS_DND_PERMISSION'
+            ? 'Please allow Do Not Disturb access so I can enable silent mode.'
+            : 'Phone set to silent mode.',
+      );
+    }
+    if (RegExp(r'\b(vibrate mode|set (?:phone|ringer) to vibrate)\b').hasMatch(norm)) {
+      await phoneBrain.setRingerMode('vibrate');
+      return const StepRouteOutput(tier: 'tier1', spokenResponse: 'Phone set to vibrate mode.');
+    }
+    if (RegExp(r'\b(normal mode|ring mode|unmute|sound on)\b').hasMatch(norm)) {
+      await phoneBrain.setRingerMode('normal');
+      return const StepRouteOutput(tier: 'tier1', spokenResponse: 'Phone set to normal ring mode.');
+    }
+    final brightnessMatch = RegExp(
+      r'\b(?:set\s+)?brightness\s+(?:to\s+)?(\d{1,3})\s*%?\b',
+    ).firstMatch(norm);
+    if (brightnessMatch != null) {
+      final pct = int.parse(brightnessMatch.group(1)!).clamp(0, 100);
+      final res = await phoneBrain.setBrightness(pct);
+      return StepRouteOutput(
+        tier: 'tier1',
+        spokenResponse: res == 'NEEDS_WRITE_SETTINGS'
+            ? 'Please enable Modify System Settings for JARVIS so I can adjust brightness.'
+            : (res.startsWith('OK:')
+                ? 'Brightness set to $pct percent.'
+                : 'Could not change brightness.'),
+      );
+    }
+    if (RegExp(r'\b(brightness up|increase brightness|brighter)\b').hasMatch(norm)) {
+      final current = await phoneBrain.getBrightness();
+      final next = ((current >= 0 ? current : 50) + 20).clamp(5, 100);
+      final res = await phoneBrain.setBrightness(next);
+      return StepRouteOutput(
+        tier: 'tier1',
+        spokenResponse: res == 'NEEDS_WRITE_SETTINGS'
+            ? 'Please enable Modify System Settings for JARVIS to change brightness.'
+            : 'Brightness set to $next percent.',
+      );
+    }
+    if (RegExp(r'\b(brightness down|decrease brightness|dim screen|dimmer)\b').hasMatch(norm)) {
+      final current = await phoneBrain.getBrightness();
+      final next = ((current >= 0 ? current : 50) - 20).clamp(5, 100);
+      final res = await phoneBrain.setBrightness(next);
+      return StepRouteOutput(
+        tier: 'tier1',
+        spokenResponse: res == 'NEEDS_WRITE_SETTINGS'
+            ? 'Please enable Modify System Settings for JARVIS to change brightness.'
+            : 'Brightness set to $next percent.',
+      );
+    }
+    if (RegExp(r'\b(turn on|enable)\s+(?:the\s+)?auto[\s-]?brightness\b').hasMatch(norm)) {
+      final res = await phoneBrain.setAutoBrightness(true);
+      return StepRouteOutput(
+        tier: 'tier1',
+        spokenResponse: res == 'NEEDS_WRITE_SETTINGS'
+            ? 'Please enable Modify System Settings for JARVIS.'
+            : 'Auto-brightness turned on.',
+      );
+    }
+    if (RegExp(r'\b(turn off|disable)\s+(?:the\s+)?auto[\s-]?brightness\b').hasMatch(norm)) {
+      final res = await phoneBrain.setAutoBrightness(false);
+      return StepRouteOutput(
+        tier: 'tier1',
+        spokenResponse: res == 'NEEDS_WRITE_SETTINGS'
+            ? 'Please enable Modify System Settings for JARVIS.'
+            : 'Auto-brightness turned off.',
+      );
+    }
+    if (RegExp(r'\b(turn on|enable)\s+(?:the\s+)?(?:auto[\s-]?rotate|rotation)\b').hasMatch(norm)) {
+      final res = await phoneBrain.setAutoRotate(true);
+      return StepRouteOutput(
+        tier: 'tier1',
+        spokenResponse: res == 'NEEDS_WRITE_SETTINGS'
+            ? 'Please enable Modify System Settings for JARVIS.'
+            : 'Auto-rotate turned on.',
+      );
+    }
+    if (RegExp(r'\b(turn off|disable)\s+(?:the\s+)?(?:auto[\s-]?rotate|rotation)\b').hasMatch(norm)) {
+      final res = await phoneBrain.setAutoRotate(false);
+      return StepRouteOutput(
+        tier: 'tier1',
+        spokenResponse: res == 'NEEDS_WRITE_SETTINGS'
+            ? 'Please enable Modify System Settings for JARVIS.'
+            : 'Auto-rotate turned off.',
+      );
+    }
+    final timeoutMatch = RegExp(
+      r'\bset\s+screen\s+timeout\s+(?:to\s+)?(\d+)\s*(seconds?|secs?|s|minutes?|mins?|m)?\b',
+    ).firstMatch(norm);
+    if (timeoutMatch != null) {
+      final amount = int.parse(timeoutMatch.group(1)!);
+      final unit = (timeoutMatch.group(2) ?? 's').toLowerCase();
+      final seconds = unit.startsWith('m') ? amount * 60 : amount;
+      final res = await phoneBrain.setScreenTimeout(seconds);
+      return StepRouteOutput(
+        tier: 'tier1',
+        spokenResponse: res == 'NEEDS_WRITE_SETTINGS'
+            ? 'Please enable Modify System Settings for JARVIS.'
+            : 'Screen timeout updated.',
+      );
+    }
+    final timerMatch = RegExp(
+      r'\bset\s+(?:a\s+)?timer\s+(?:for\s+)?(\d+)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)\b',
+    ).firstMatch(norm);
+    if (timerMatch != null) {
+      final amount = int.parse(timerMatch.group(1)!);
+      final unit = timerMatch.group(2)!.toLowerCase();
+      final seconds = unit.startsWith('h')
+          ? amount * 3600
+          : (unit.startsWith('m') ? amount * 60 : amount);
+      final ok = await phoneBrain.setTimer(seconds: seconds);
+      return StepRouteOutput(
+        tier: 'tier1',
+        spokenResponse: ok ? 'Timer set for $amount $unit.' : 'Could not set timer.',
+      );
+    }
+    final dialMatch = RegExp(r'^(?:call|dial)\s+([0-9+*#\s-]{3,})$').firstMatch(norm);
+    if (dialMatch != null) {
+      final numStr = dialMatch.group(1)!.trim();
+      final ok = await phoneBrain.dialNumber(numStr);
+      return StepRouteOutput(
+        tier: 'tier1',
+        spokenResponse: ok ? 'Opening dialer for $numStr.' : 'Could not open dialer.',
+      );
+    }
     if (RegExp(r'\bvolume\s+up\b|\blouder\b').hasMatch(norm)) {
       debugPrint('ROUTE: tier=tier1 action=adjustVolume(+1)');
       await phoneBrain.adjustVolume(1);
@@ -453,11 +591,11 @@ class HybridCommandRouter {
       r'^(?:open|show|go to|launch|set)\s+',
     ).hasMatch(norm);
     final isExactSettingPhrase = RegExp(
-      r'^(?:wi[\s-]?fi|internet panel|internet|bluetooth|hotspot|tethering|mobile data|cellular|network|airplane mode|flight mode|display|brightness|dark mode|battery|power saver|storage|sound|volume|vibration|do not disturb|dnd|apps|permissions|privacy|accessibility|location|security|biometrics|date and time|date|time settings|language|developer options|notifications|about phone|settings)(?:\s+settings)?$',
+      r'^(?:wi[\s-]?fi|wifi panel|internet panel|internet|volume panel|sound panel|nfc panel|nfc|cast|screen mirror|vpn|night light|eye comfort|bluetooth|hotspot|tethering|mobile data|cellular|network|airplane mode|flight mode|display|brightness|auto rotate|screen timeout|dark mode|battery|power saver|storage|sound|volume|vibration|do not disturb|dnd|apps|permissions|privacy|accessibility|captions|location|security|biometrics|date and time|date|time settings|language|keyboard|default apps|accounts|wallpaper|developer options|notifications|about phone|settings)(?:\s+settings)?$',
     ).hasMatch(norm);
     final settingMatch = isExplicitSettingIntent
         ? RegExp(
-            r'\b(wi[\s-]?fi|internet panel|internet|bluetooth|hotspot|tethering|mobile data|cellular|network|airplane mode|flight mode|display|brightness|dark mode|battery saver|power saver|battery|storage|sound settings|sound|vibration|do not disturb|dnd|apps settings|app settings|permissions|privacy|accessibility|location|security|biometrics|date and time|language|developer options|notifications|about phone|settings)\b',
+            r'\b(wifi panel|wi[\s-]?fi|internet panel|internet|volume panel|sound panel|nfc panel|nfc|cast|screen mirror|vpn|night light|eye comfort|bluetooth|hotspot|tethering|mobile data|cellular|network|airplane mode|flight mode|display|brightness|auto rotate|screen timeout|dark mode|battery saver|power saver|battery|storage|sound settings|sound|vibration|do not disturb|dnd|apps settings|app settings|permissions|privacy|accessibility|captions|location|security|biometrics|date and time|language|keyboard|default apps|accounts|wallpaper|developer options|notifications|about phone|settings)\b',
           ).firstMatch(norm)
         : (isExactSettingPhrase ? RegExp(r'^(.+)$').firstMatch(norm) : null);
     if (settingMatch != null) {

@@ -55,21 +55,76 @@ class PhoneBrain {
         false;
   }
 
-  Future<int> adjustVolume(int deltaSteps) async {
+  Future<int> adjustVolume(int deltaSteps, {String stream = 'music'}) async {
     return await _channel.invokeMethod<int>(
           'adjustVolume',
-          <String, dynamic>{'delta': deltaSteps},
+          <String, dynamic>{'delta': deltaSteps, 'stream': stream},
         ) ??
         -1;
   }
 
-  Future<bool> muteVolume() async {
+  Future<bool> muteVolume({String stream = 'music'}) async {
     final level = await _channel.invokeMethod<int>(
           'adjustVolume',
-          <String, dynamic>{'delta': 0, 'mute': true},
+          <String, dynamic>{'delta': 0, 'mute': true, 'stream': stream},
         ) ??
         -1;
     return level == 0;
+  }
+
+  Future<bool> setStreamVolume(String stream, int percent) async {
+    final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+      'setStreamVolume',
+      <String, dynamic>{
+        'stream': stream,
+        'percent': percent.clamp(0, 100),
+      },
+    );
+    return raw?['ok'] == true;
+  }
+
+  Future<String> setRingerMode(String mode) async {
+    return await _channel.invokeMethod<String>(
+          'setRingerMode',
+          <String, dynamic>{'mode': mode},
+        ) ??
+        'ERROR:Ringer channel unavailable';
+  }
+
+  Future<String> setBrightness(int percent) async {
+    return await _channel.invokeMethod<String>(
+          'setBrightness',
+          <String, dynamic>{'percent': percent.clamp(0, 100)},
+        ) ??
+        'ERROR:Brightness channel unavailable';
+  }
+
+  Future<String> setAutoBrightness(bool enabled) async {
+    return await _channel.invokeMethod<String>(
+          'setAutoBrightness',
+          <String, dynamic>{'enabled': enabled},
+        ) ??
+        'ERROR:Brightness channel unavailable';
+  }
+
+  Future<int> getBrightness() async {
+    return await _channel.invokeMethod<int>('getBrightness') ?? -1;
+  }
+
+  Future<String> setAutoRotate(bool enabled) async {
+    return await _channel.invokeMethod<String>(
+          'setAutoRotate',
+          <String, dynamic>{'enabled': enabled},
+        ) ??
+        'ERROR:Rotation channel unavailable';
+  }
+
+  Future<String> setScreenTimeout(int seconds) async {
+    return await _channel.invokeMethod<String>(
+          'setScreenTimeout',
+          <String, dynamic>{'seconds': seconds.clamp(15, 1800)},
+        ) ??
+        'ERROR:Screen timeout channel unavailable';
   }
 
   Future<int> getBatteryLevel() async {
@@ -95,6 +150,36 @@ class PhoneBrain {
             'minute': minute,
             'label': label,
           },
+        ) ??
+        false;
+  }
+
+  Future<bool> setTimer({
+    required int seconds,
+    String label = 'JARVIS Timer',
+  }) async {
+    return await _channel.invokeMethod<bool>(
+          'setTimer',
+          <String, dynamic>{
+            'seconds': seconds,
+            'label': label,
+          },
+        ) ??
+        false;
+  }
+
+  Future<bool> dialNumber(String number) async {
+    return await _channel.invokeMethod<bool>(
+          'dialNumber',
+          <String, dynamic>{'number': number},
+        ) ??
+        false;
+  }
+
+  Future<bool> openUrl(String url) async {
+    return await _channel.invokeMethod<bool>(
+          'openUrl',
+          <String, dynamic>{'url': url},
         ) ??
         false;
   }
@@ -180,10 +265,77 @@ class PhoneBrain {
         false;
   }
 
-  Future<bool> typeText(String text) async {
+  Future<bool> doubleTap(double xNorm, double yNorm) async {
+    return await _channel.invokeMethod<bool>(
+          'doubleTap',
+          <String, dynamic>{
+            'x': xNorm.clamp(0.0, 1.0),
+            'y': yNorm.clamp(0.0, 1.0),
+          },
+        ) ??
+        false;
+  }
+
+  Future<bool> longPress(
+    double xNorm,
+    double yNorm, {
+    int durationMs = 600,
+  }) async {
+    return await _channel.invokeMethod<bool>(
+          'longPress',
+          <String, dynamic>{
+            'x': xNorm.clamp(0.0, 1.0),
+            'y': yNorm.clamp(0.0, 1.0),
+            'durationMs': durationMs.clamp(300, 5000),
+          },
+        ) ??
+        false;
+  }
+
+  Future<bool> dragOrSwipe(
+    double x1Norm,
+    double y1Norm,
+    double x2Norm,
+    double y2Norm, {
+    int durationMs = 350,
+  }) async {
+    return await _channel.invokeMethod<bool>(
+          'dragOrSwipe',
+          <String, dynamic>{
+            'x1': x1Norm.clamp(0.0, 1.0),
+            'y1': y1Norm.clamp(0.0, 1.0),
+            'x2': x2Norm.clamp(0.0, 1.0),
+            'y2': y2Norm.clamp(0.0, 1.0),
+            'durationMs': durationMs.clamp(100, 3000),
+          },
+        ) ??
+        false;
+  }
+
+  Future<bool> moveCursor(double xNorm, double yNorm) async {
+    return await _channel.invokeMethod<bool>(
+          'moveCursor',
+          <String, dynamic>{
+            'x': xNorm.clamp(0.0, 1.0),
+            'y': yNorm.clamp(0.0, 1.0),
+          },
+        ) ??
+        false;
+  }
+
+  Future<void> cancelGesturesAndHideCursor() async {
+    try {
+      await _channel.invokeMethod<bool>('cancelGestures');
+    } catch (_) {}
+  }
+
+  Future<bool> typeText(String text, {bool pressEnter = false}) async {
     return await _channel.invokeMethod<bool>(
           'typeText',
-          <String, dynamic>{'text': text},
+          <String, dynamic>{
+            'text': text,
+            'pressEnter': pressEnter,
+          },
         ) ??
         false;
   }
@@ -226,8 +378,58 @@ class PhoneBrain {
     return await _channel.invokeMethod<bool>('openOverlaySettings') ?? false;
   }
 
+  Future<bool> openNotificationSettings() async {
+    return await _channel.invokeMethod<bool>('openNotificationSettings') ?? false;
+  }
+
+  Future<bool> openAppDetailsSettings() async {
+    return await _channel.invokeMethod<bool>('openAppSettings') ?? false;
+  }
+
   Future<bool> requestIgnoreBatteryOptimizations() async {
     return await _channel.invokeMethod<bool>('requestIgnoreBatteryOptimizations') ?? false;
+  }
+
+  Future<Map<String, dynamic>> executeInstantCommand(String command) async {
+    final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+      'executeInstantCommand',
+      <String, dynamic>{'command': command},
+    );
+    return <String, dynamic>{
+      'handled': raw?['handled'] == true,
+      'action': (raw?['action'] ?? '').toString(),
+      'message': (raw?['message'] ?? '').toString(),
+    };
+  }
+
+  Future<void> pulseHaptic() async {
+    try {
+      await _channel.invokeMethod<bool>('pulseHaptic');
+    } catch (_) {}
+  }
+
+  Future<bool> startBackgroundListening() async {
+    return await _channel.invokeMethod<bool>('startBackgroundListening') ?? false;
+  }
+
+  Future<bool> stopBackgroundListening() async {
+    return await _channel.invokeMethod<bool>('stopBackgroundListening') ?? false;
+  }
+
+  Future<bool> isBackgroundListeningActive() async {
+    return await _channel.invokeMethod<bool>('isBackgroundListeningActive') ?? false;
+  }
+
+  Future<bool> startFloatingOrb() async {
+    return await _channel.invokeMethod<bool>('startFloatingOrb') ?? false;
+  }
+
+  Future<bool> stopFloatingOrb() async {
+    return await _channel.invokeMethod<bool>('stopFloatingOrb') ?? false;
+  }
+
+  Future<bool> isFloatingOrbActive() async {
+    return await _channel.invokeMethod<bool>('isFloatingOrbActive') ?? false;
   }
 
   /// Interruptible sleep so voice "stop" / "cancel" aborts pending UI toggles immediately.

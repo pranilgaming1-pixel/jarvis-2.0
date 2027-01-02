@@ -21,6 +21,7 @@ import 'services/permissions_service.dart';
 import 'skydive/skydive_controller.dart';
 import 'social/universal_app_bridge.dart';
 import 'ui/jarvis_orb_screen.dart';
+import 'ui/setup_permissions_screen.dart';
 import 'voice/sherpa_jarvis_controller.dart';
 
 const String _geminiApiKey = String.fromEnvironment('GEMINI_API_KEY');
@@ -74,7 +75,10 @@ class _JarvisAppState extends State<JarvisApp> with WidgetsBindingObserver {
   String _geminiKeySource = _geminiApiKey.trim().isNotEmpty ? 'build' : 'none';
   String _activeEngineMode = 'LOCAL';
   bool _accessibilityEnabled = false;
+  bool _backgroundActive = false;
+  bool _floatingOrbActive = false;
   bool _didRunPermissionOnboarding = false;
+  static const MethodChannel _systemChannel = MethodChannel('com.jarvis.app/system');
 
   @override
   void initState() {
@@ -256,6 +260,20 @@ class _JarvisAppState extends State<JarvisApp> with WidgetsBindingObserver {
     unawaited(_phonePlaybook.seedDefaults());
     unawaited(_refreshAccessibilityStatus());
     unawaited(_loadSavedGeminiKey());
+    _systemChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onBackgroundStateChanged') {
+        final active = call.arguments == true;
+        if (mounted && active != _backgroundActive) {
+          setState(() => _backgroundActive = active);
+        }
+      } else if (call.method == 'onFloatingOrbStateChanged') {
+        final active = call.arguments == true;
+        if (mounted && active != _floatingOrbActive) {
+          setState(() => _floatingOrbActive = active);
+        }
+      }
+      return null;
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_didRunPermissionOnboarding && mounted) {
         _didRunPermissionOnboarding = true;
@@ -296,6 +314,21 @@ class _JarvisAppState extends State<JarvisApp> with WidgetsBindingObserver {
     String transcript, {
     void Function(JarvisStatusCue cue)? onCueChanged,
   }) async {
+    // 0. Ultra-fast Dispatchers.IO local command path (zero AI API round-trip) with haptic ack.
+    final instant = await _phoneBrain.executeInstantCommand(transcript);
+    if (instant['handled'] == true) {
+      final msg = (instant['message'] ?? 'Done.').toString().trim();
+      if (mounted) setState(() => _activeEngineMode = 'LOCAL');
+      return JarvisResponsePayload(
+        spokenText: msg,
+        chunks: _responseEngine.chunkForFastTts(msg),
+        statusLabel: 'Done instantly',
+        route: 'instant_io_${instant['action'] ?? 'local'}',
+        outcome: JarvisResponseOutcome.executed,
+        triggerHaptic: true,
+      );
+    }
+
     _mind.setThinking(true, 'Evaluating: "$transcript"');
     final decision = await _mind.evaluateTurn(transcript);
     if (decision.handledDirectly) {
@@ -382,8 +415,14 @@ class _JarvisAppState extends State<JarvisApp> with WidgetsBindingObserver {
 
   Future<void> _refreshAccessibilityStatus() async {
     final enabled = await _phoneBrain.isAccessibilityEnabled();
-    if (mounted && enabled != _accessibilityEnabled) {
-      setState(() => _accessibilityEnabled = enabled);
+    final bg = await _phoneBrain.isBackgroundListeningActive();
+    final orb = await _phoneBrain.isFloatingOrbActive();
+    if (mounted) {
+      setState(() {
+        _accessibilityEnabled = enabled;
+        _backgroundActive = bg;
+        _floatingOrbActive = orb;
+      });
     }
   }
 
@@ -391,11 +430,43 @@ class _JarvisAppState extends State<JarvisApp> with WidgetsBindingObserver {
     await _phoneBrain.openAccessibilitySettings();
   }
 
+  Future<void> _toggleBackgroundListening(bool enabled) async {
+    await _phoneBrain.pulseHaptic();
+    if (enabled) {
+      final ok = await _phoneBrain.startBackgroundListening();
+      if (mounted) setState(() => _backgroundActive = ok);
+    } else {
+      await _phoneBrain.stopBackgroundListening();
+      if (mounted) setState(() => _backgroundActive = false);
+    }
+  }
+
+  Future<void> _toggleFloatingOrb(bool enabled) async {
+    await _phoneBrain.pulseHaptic();
+    if (enabled) {
+      final ok = await _phoneBrain.startFloatingOrb();
+      if (mounted) setState(() => _floatingOrbActive = ok);
+    } else {
+      await _phoneBrain.stopFloatingOrb();
+      if (mounted) setState(() => _floatingOrbActive = false);
+    }
+  }
+
   Future<void> _openPermissionsSheet(BuildContext sheetContext) async {
-    final targetContext = _navigatorKey.currentContext ?? sheetContext;
-    await _permissionsService.showPermissionChecklistSheet(
-      targetContext,
-      onPermissionsChanged: _onPermissionsUpdated,
+    final nav = _navigatorKey.currentState;
+    if (nav == null) return;
+    await nav.push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => SetupPermissionsScreen(
+          permissionsService: _permissionsService,
+          phoneBrain: _phoneBrain,
+          backgroundActive: _backgroundActive,
+          floatingOrbActive: _floatingOrbActive,
+          onToggleBackground: _toggleBackgroundListening,
+          onToggleFloatingOrb: _toggleFloatingOrb,
+          onPermissionsChanged: _onPermissionsUpdated,
+        ),
+      ),
     );
     await _onPermissionsUpdated();
   }
@@ -490,9 +561,13 @@ class _JarvisAppState extends State<JarvisApp> with WidgetsBindingObserver {
         liveStatusLabel: _liveBridge.statusLabel,
         skydiveActive: _skydive.isActive,
         skydiveStatusLabel: _skydive.statusCaption,
+        backgroundActive: _backgroundActive,
+        floatingOrbActive: _floatingOrbActive,
         accessibilityEnabled: _accessibilityEnabled,
         onOpenAccessibilitySettings: _openAccessibilitySettings,
         onOpenPermissionsSheet: _openPermissionsSheet,
+        onToggleBackground: () => _toggleBackgroundListening(!_backgroundActive),
+        onToggleFloatingOrb: () => _toggleFloatingOrb(!_floatingOrbActive),
         onToggleLive: _toggleLiveVoice,
         onToggleSkydive: _toggleSkydive,
         onCycleSkydiveColor: _cycleSkydiveColor,

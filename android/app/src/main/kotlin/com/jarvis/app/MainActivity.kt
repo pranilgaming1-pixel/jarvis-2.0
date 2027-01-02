@@ -1,6 +1,7 @@
 package com.jarvis.app
 
 import android.app.Activity
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -18,6 +19,12 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.min
 
@@ -29,10 +36,12 @@ class MainActivity : FlutterActivity() {
         private const val SKYDIVE_PROJECTION_REQ = 4201
     }
 
+    private var systemChannel: MethodChannel? = null
     private var skydiveChannel: MethodChannel? = null
     private var pendingSkydiveResult: MethodChannel.Result? = null
     private var pendingSkydiveColor: String = "obsidian"
     private var pendingSkydiveCaption: String = "Watching screen..."
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -50,9 +59,77 @@ class MainActivity : FlutterActivity() {
                 }
             })
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SYSTEM_CHANNEL)
-            .setMethodCallHandler { call, result ->
+        systemChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SYSTEM_CHANNEL)
+        JarvisBackgroundService.onStateChangedListener = { running ->
+            runOnUiThread {
+                systemChannel?.invokeMethod("onBackgroundStateChanged", running)
+            }
+        }
+        FloatingOrbOverlayService.onOrbStateChangedListener = { running ->
+            runOnUiThread {
+                systemChannel?.invokeMethod("onFloatingOrbStateChanged", running)
+            }
+        }
+
+        val instantExecutor = object : InstantCommandRouter.DeviceExecutor {
+            override fun setTorch(enabled: Boolean): Boolean = this@MainActivity.setTorch(enabled)
+            override fun adjustVolume(delta: Int, mute: Boolean, stream: String): Int =
+                this@MainActivity.adjustVolume(delta, mute, stream)
+            override fun setAlarm(hour: Int, minute: Int, label: String): Boolean =
+                this@MainActivity.setAlarm(hour, minute, label)
+            override fun openAnyApp(query: String): String = this@MainActivity.openAnyApp(query)
+            override fun openAnySetting(query: String): String = this@MainActivity.openAnySetting(query)
+        }
+
+        systemChannel?.setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "executeInstantCommand" -> {
+                        val command = call.argument<String>("command") ?: ""
+                        ioScope.launch {
+                            val routed = InstantCommandRouter.tryExecute(
+                                this@MainActivity,
+                                command,
+                                instantExecutor,
+                            )
+                            withContext(Dispatchers.Main) {
+                                result.success(
+                                    mapOf(
+                                        "handled" to routed.handled,
+                                        "action" to routed.action,
+                                        "message" to routed.message,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                    "pulseHaptic" -> {
+                        InstantCommandRouter.triggerHapticAck(this, 35L)
+                        result.success(true)
+                    }
+                    "startBackgroundListening" -> {
+                        result.success(startBackgroundListeningService())
+                    }
+                    "stopBackgroundListening" -> {
+                        result.success(stopBackgroundListeningService())
+                    }
+                    "isBackgroundListeningActive" -> {
+                        result.success(JarvisBackgroundService.isRunning)
+                    }
+                    "startFloatingOrb" -> {
+                        result.success(startFloatingOrbOverlay())
+                    }
+                    "stopFloatingOrb" -> {
+                        result.success(stopFloatingOrbOverlay())
+                    }
+                    "isFloatingOrbActive" -> {
+                        result.success(FloatingOrbOverlayService.isRunning)
+                    }
+                    "openNotificationSettings" -> {
+                        result.success(openNotificationSettings())
+                    }
+                    "openAppSettings" -> {
+                        result.success(openAppDetailsSettings())
+                    }
                     "setTorch" -> {
                         val enabled = call.argument<Boolean>("enabled") ?: false
                         result.success(setTorch(enabled))
@@ -60,7 +137,34 @@ class MainActivity : FlutterActivity() {
                     "adjustVolume" -> {
                         val delta = call.argument<Int>("delta") ?: 0
                         val mute = call.argument<Boolean>("mute") ?: false
-                        result.success(adjustVolume(delta, mute))
+                        val stream = call.argument<String>("stream") ?: "music"
+                        result.success(adjustVolume(delta, mute, stream))
+                    }
+                    "setStreamVolume" -> {
+                        val stream = call.argument<String>("stream") ?: "music"
+                        val percent = call.argument<Int>("percent") ?: 50
+                        result.success(setStreamVolumePercent(stream, percent))
+                    }
+                    "setRingerMode" -> {
+                        val mode = call.argument<String>("mode") ?: "normal"
+                        result.success(setRingerMode(mode))
+                    }
+                    "setBrightness" -> {
+                        val percent = call.argument<Int>("percent") ?: 50
+                        result.success(setBrightnessPercent(percent))
+                    }
+                    "setAutoBrightness" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: true
+                        result.success(setAutoBrightness(enabled))
+                    }
+                    "getBrightness" -> result.success(getBrightnessPercent())
+                    "setAutoRotate" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: true
+                        result.success(setAutoRotate(enabled))
+                    }
+                    "setScreenTimeout" -> {
+                        val seconds = call.argument<Int>("seconds") ?: 60
+                        result.success(setScreenTimeoutSeconds(seconds))
                     }
                     "getBatteryLevel" -> result.success(getBatteryLevel())
                     "getBatteryStatus" -> result.success(getBatteryStatus())
@@ -69,6 +173,19 @@ class MainActivity : FlutterActivity() {
                         val minute = call.argument<Int>("minute") ?: 0
                         val label = call.argument<String>("label") ?: "JARVIS Alarm"
                         result.success(setAlarm(hour, minute, label))
+                    }
+                    "setTimer" -> {
+                        val seconds = call.argument<Int>("seconds") ?: 60
+                        val label = call.argument<String>("label") ?: "JARVIS Timer"
+                        result.success(setTimer(seconds, label))
+                    }
+                    "dialNumber" -> {
+                        val number = call.argument<String>("number") ?: ""
+                        result.success(dialNumber(number))
+                    }
+                    "openUrl" -> {
+                        val url = call.argument<String>("url") ?: ""
+                        result.success(openUrl(url))
                     }
                     "globalAction" -> {
                         val action = call.argument<String>("action") ?: ""
@@ -88,11 +205,128 @@ class MainActivity : FlutterActivity() {
                     "tapPoint" -> {
                         val x = call.argument<Double>("x") ?: -1.0
                         val y = call.argument<Double>("y") ?: -1.0
-                        result.success(JarvisAccessibilityService.instance?.tapNormalized(x, y) ?: false)
+                        val svc = JarvisAccessibilityService.instance
+                        if (svc == null || x !in 0.0..1.0 || y !in 0.0..1.0) {
+                            result.success(false)
+                        } else {
+                            val replied = java.util.concurrent.atomic.AtomicBoolean(false)
+                            val timeoutHandler = android.os.Handler(android.os.Looper.getMainLooper())
+                            val timeoutRunnable = Runnable {
+                                if (replied.compareAndSet(false, true)) {
+                                    result.success(false)
+                                }
+                            }
+                            timeoutHandler.postDelayed(timeoutRunnable, 2200L)
+                            svc.tapPointWithCursor(x, y) { ok ->
+                                timeoutHandler.removeCallbacks(timeoutRunnable)
+                                runOnUiThread {
+                                    if (replied.compareAndSet(false, true)) {
+                                        result.success(ok)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    "doubleTap" -> {
+                        val x = call.argument<Double>("x") ?: -1.0
+                        val y = call.argument<Double>("y") ?: -1.0
+                        val svc = JarvisAccessibilityService.instance
+                        if (svc == null || x !in 0.0..1.0 || y !in 0.0..1.0) {
+                            result.success(false)
+                        } else {
+                            val replied = java.util.concurrent.atomic.AtomicBoolean(false)
+                            val timeoutHandler = android.os.Handler(android.os.Looper.getMainLooper())
+                            val timeoutRunnable = Runnable {
+                                if (replied.compareAndSet(false, true)) {
+                                    result.success(false)
+                                }
+                            }
+                            timeoutHandler.postDelayed(timeoutRunnable, 2600L)
+                            svc.doubleTapNormalized(x, y) { ok ->
+                                timeoutHandler.removeCallbacks(timeoutRunnable)
+                                runOnUiThread {
+                                    if (replied.compareAndSet(false, true)) {
+                                        result.success(ok)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    "longPress" -> {
+                        val x = call.argument<Double>("x") ?: -1.0
+                        val y = call.argument<Double>("y") ?: -1.0
+                        val durationMs = (call.argument<Int>("durationMs") ?: 600).toLong()
+                        val svc = JarvisAccessibilityService.instance
+                        if (svc == null || x !in 0.0..1.0 || y !in 0.0..1.0) {
+                            result.success(false)
+                        } else {
+                            val clampedMs = durationMs.coerceIn(300L, 5000L)
+                            val replied = java.util.concurrent.atomic.AtomicBoolean(false)
+                            val timeoutHandler = android.os.Handler(android.os.Looper.getMainLooper())
+                            val timeoutRunnable = Runnable {
+                                if (replied.compareAndSet(false, true)) {
+                                    result.success(false)
+                                }
+                            }
+                            timeoutHandler.postDelayed(timeoutRunnable, clampedMs + 2200L)
+                            svc.longPressNormalized(x, y, clampedMs) { ok ->
+                                timeoutHandler.removeCallbacks(timeoutRunnable)
+                                runOnUiThread {
+                                    if (replied.compareAndSet(false, true)) {
+                                        result.success(ok)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    "dragOrSwipe" -> {
+                        val x1 = call.argument<Double>("x1") ?: -1.0
+                        val y1 = call.argument<Double>("y1") ?: -1.0
+                        val x2 = call.argument<Double>("x2") ?: -1.0
+                        val y2 = call.argument<Double>("y2") ?: -1.0
+                        val durationMs = (call.argument<Int>("durationMs") ?: 350).toLong()
+                        val svc = JarvisAccessibilityService.instance
+                        if (svc == null || x1 !in 0.0..1.0 || y1 !in 0.0..1.0 || x2 !in 0.0..1.0 || y2 !in 0.0..1.0) {
+                            result.success(false)
+                        } else {
+                            val clampedMs = durationMs.coerceIn(100L, 3000L)
+                            val replied = java.util.concurrent.atomic.AtomicBoolean(false)
+                            val timeoutHandler = android.os.Handler(android.os.Looper.getMainLooper())
+                            val timeoutRunnable = Runnable {
+                                if (replied.compareAndSet(false, true)) {
+                                    result.success(false)
+                                }
+                            }
+                            timeoutHandler.postDelayed(timeoutRunnable, clampedMs + 2200L)
+                            svc.dragOrSwipeNormalized(x1, y1, x2, y2, clampedMs) { ok ->
+                                timeoutHandler.removeCallbacks(timeoutRunnable)
+                                runOnUiThread {
+                                    if (replied.compareAndSet(false, true)) {
+                                        result.success(ok)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    "moveCursor" -> {
+                        val x = call.argument<Double>("x") ?: 0.5
+                        val y = call.argument<Double>("y") ?: 0.5
+                        val svc = JarvisAccessibilityService.instance
+                        if (svc == null) {
+                            result.success(false)
+                        } else {
+                            svc.moveCursor(x, y)
+                            result.success(true)
+                        }
+                    }
+                    "hideCursor", "cancelGestures" -> {
+                        JarvisAccessibilityService.instance?.cancelPendingGesturesAndHideCursor()
+                        result.success(true)
                     }
                     "typeText" -> {
                         val text = call.argument<String>("text") ?: ""
-                        result.success(JarvisAccessibilityService.instance?.setTextOnEditable(text) ?: false)
+                        val pressEnter = call.argument<Boolean>("pressEnter") ?: false
+                        result.success(JarvisAccessibilityService.instance?.setTextOnEditable(text, pressEnter) ?: false)
                     }
                     "scroll" -> {
                         val direction = call.argument<String>("direction") ?: "down"
@@ -108,20 +342,23 @@ class MainActivity : FlutterActivity() {
                     }
                     "openApp" -> {
                         val query = call.argument<String>("query") ?: ""
-                        Thread {
+                        ioScope.launch {
                             val opened = openAnyApp(query).startsWith("OPENED:")
-                            runOnUiThread { result.success(opened) }
-                        }.start()
+                            withContext(Dispatchers.Main) { result.success(opened) }
+                        }
                     }
                     "openAnyApp" -> {
                         val query = call.argument<String>("query") ?: ""
-                        Thread {
+                        ioScope.launch {
                             val res = openAnyApp(query)
-                            runOnUiThread { result.success(res) }
-                        }.start()
+                            withContext(Dispatchers.Main) { result.success(res) }
+                        }
                     }
                     "listInstalledApps" -> {
-                        result.success(listInstalledApps())
+                        ioScope.launch {
+                            val apps = listInstalledApps()
+                            withContext(Dispatchers.Main) { result.success(apps) }
+                        }
                     }
                     "isAccessibilityEnabled" -> {
                         result.success(isAccessibilityEnabled())
@@ -264,11 +501,100 @@ class MainActivity : FlutterActivity() {
         SkydiveScreenService.stopListener = null
         SkydiveOverlayService.onStopButtonListener = null
         SkydiveOverlayService.onColorChangedListener = null
+        JarvisAccessibilityService.instance?.cancelPendingGesturesAndHideCursor()
         stopService(Intent(this, SkydiveScreenService::class.java))
         stopService(Intent(this, SkydiveOverlayService::class.java))
     }
 
+    private fun startBackgroundListeningService(): Boolean {
+        return try {
+            val intent = Intent(this, JarvisBackgroundService::class.java).apply {
+                action = JarvisBackgroundService.ACTION_START
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun stopBackgroundListeningService(): Boolean {
+        return try {
+            JarvisBackgroundService.setAutoStartPreference(this, false)
+            val intent = Intent(this, JarvisBackgroundService::class.java).apply {
+                action = JarvisBackgroundService.ACTION_STOP
+            }
+            startService(intent)
+            true
+        } catch (_: Exception) {
+            stopService(Intent(this, JarvisBackgroundService::class.java))
+        }
+    }
+
+    private fun startFloatingOrbOverlay(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+            openOverlaySettings()
+            return false
+        }
+        return try {
+            startService(Intent(this, FloatingOrbOverlayService::class.java))
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun stopFloatingOrbOverlay(): Boolean {
+        return try {
+            stopService(Intent(this, FloatingOrbOverlayService::class.java))
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun openNotificationSettings(): Boolean {
+        return try {
+            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            } else {
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            startActivity(intent)
+            true
+        } catch (_: Exception) {
+            openAppDetailsSettings()
+        }
+    }
+
+    private fun openAppDetailsSettings(): Boolean {
+        return try {
+            val intent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:$packageName"),
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     override fun onDestroy() {
+        JarvisBackgroundService.onStateChangedListener = null
+        FloatingOrbOverlayService.onOrbStateChangedListener = null
+        ioScope.cancel()
         stopSkydiveNative()
         super.onDestroy()
     }
@@ -388,9 +714,29 @@ class MainActivity : FlutterActivity() {
             Settings.ACTION_WIFI_SETTINGS
         }
 
+        val volumePanelAction = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            Settings.Panel.ACTION_VOLUME
+        } else {
+            Settings.ACTION_SOUND_SETTINGS
+        }
+        val wifiPanelAction = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            Settings.Panel.ACTION_WIFI
+        } else {
+            Settings.ACTION_WIFI_SETTINGS
+        }
+        val nfcPanelAction = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            Settings.Panel.ACTION_NFC
+        } else {
+            Settings.ACTION_NFC_SETTINGS
+        }
+
         val (canonical, candidates) = when {
             q.contains("internet panel") || q == "internet" ->
                 "internet_panel" to listOf(internetPanelAction, Settings.ACTION_WIFI_SETTINGS)
+            q.contains("wifi panel") || q.contains("wi-fi panel") ->
+                "wifi_panel" to listOf(wifiPanelAction, Settings.ACTION_WIFI_SETTINGS)
+            q.contains("volume panel") || q.contains("sound panel") ->
+                "volume_panel" to listOf(volumePanelAction, Settings.ACTION_SOUND_SETTINGS)
             q.contains("wi-fi") || q.contains("wifi") || q.contains("wireless") ->
                 "wifi" to listOf(Settings.ACTION_WIFI_SETTINGS, internetPanelAction)
             q.contains("bluetooth") ->
@@ -401,7 +747,17 @@ class MainActivity : FlutterActivity() {
                 "mobile_data" to listOf(Settings.ACTION_DATA_ROAMING_SETTINGS, Settings.ACTION_NETWORK_OPERATOR_SETTINGS, Settings.ACTION_WIRELESS_SETTINGS)
             q.contains("airplane") || q.contains("flight") ->
                 "airplane_mode" to listOf(Settings.ACTION_AIRPLANE_MODE_SETTINGS)
-            q.contains("dark mode") || q.contains("dark theme") || q.contains("display") || q.contains("brightness") ->
+            q.contains("vpn") ->
+                "vpn" to listOf(Settings.ACTION_VPN_SETTINGS, Settings.ACTION_WIRELESS_SETTINGS)
+            q.contains("nfc panel") ->
+                "nfc_panel" to listOf(nfcPanelAction, Settings.ACTION_NFC_SETTINGS)
+            q.contains("nfc") || q.contains("tap to pay") ->
+                "nfc" to listOf(Settings.ACTION_NFC_SETTINGS, Settings.ACTION_WIRELESS_SETTINGS)
+            q.contains("cast") || q.contains("screen mirror") || q.contains("mirroring") ->
+                "cast" to listOf(Settings.ACTION_CAST_SETTINGS, Settings.ACTION_DISPLAY_SETTINGS)
+            q.contains("night light") || q.contains("eye comfort") || q.contains("blue light") ->
+                "night_display" to listOf(Settings.ACTION_NIGHT_DISPLAY_SETTINGS, Settings.ACTION_DISPLAY_SETTINGS)
+            q.contains("dark mode") || q.contains("dark theme") || q.contains("display") || q.contains("brightness") || q.contains("auto rotate") || q.contains("rotation") || q.contains("screen timeout") ->
                 "display" to listOf(Settings.ACTION_DISPLAY_SETTINGS)
             q.contains("do not disturb") || q.contains("dnd") || q.contains("vibration") || q.contains("vibrate") ->
                 "dnd" to listOf(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS, Settings.ACTION_SOUND_SETTINGS)
@@ -417,6 +773,8 @@ class MainActivity : FlutterActivity() {
                 "privacy" to listOf(Settings.ACTION_PRIVACY_SETTINGS)
             q.contains("accessibility") ->
                 "accessibility" to listOf(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            q.contains("caption") || q.contains("subtitle") ->
+                "captions" to listOf(Settings.ACTION_CAPTIONING_SETTINGS, Settings.ACTION_ACCESSIBILITY_SETTINGS)
             q.contains("location") || q.contains("gps") ->
                 "location" to listOf(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
             q.contains("security") || q.contains("biometric") || q.contains("fingerprint") || q.contains("face lock") ->
@@ -425,6 +783,14 @@ class MainActivity : FlutterActivity() {
                 "date_time" to listOf(Settings.ACTION_DATE_SETTINGS)
             q.contains("language") || q.contains("locale") ->
                 "language" to listOf(Settings.ACTION_LOCALE_SETTINGS)
+            q.contains("keyboard") || q.contains("input") ->
+                "input" to listOf(Settings.ACTION_INPUT_METHOD_SETTINGS)
+            q.contains("default app") ->
+                "default_apps" to listOf(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS, Settings.ACTION_APPLICATION_SETTINGS)
+            q.contains("account") || q.contains("sync") ->
+                "accounts" to listOf(Settings.ACTION_SYNC_SETTINGS)
+            q.contains("wallpaper") ->
+                "wallpaper" to listOf(Intent.ACTION_SET_WALLPAPER, Settings.ACTION_DISPLAY_SETTINGS)
             q.contains("developer") || q.contains("usb debug") ->
                 "developer_options" to listOf(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
             q.contains("notification") ->
@@ -433,7 +799,7 @@ class MainActivity : FlutterActivity() {
                 "about_phone" to listOf(Settings.ACTION_DEVICE_INFO_SETTINGS)
             q.contains("app") ->
                 "apps" to listOf(Settings.ACTION_APPLICATION_SETTINGS)
-            q.contains("alarm") ->
+            q.contains("alarm") || q.contains("timer") ->
                 "alarm" to listOf(AlarmClock.ACTION_SHOW_ALARMS, Settings.ACTION_SETTINGS)
             else ->
                 "settings" to listOf(Settings.ACTION_SETTINGS)
@@ -471,19 +837,217 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun adjustVolume(delta: Int, mute: Boolean = false): Int {
+    private fun resolveAudioStream(stream: String): Int {
+        return when (stream.lowercase().trim()) {
+            "ring", "ringer", "ringtone" -> AudioManager.STREAM_RING
+            "alarm" -> AudioManager.STREAM_ALARM
+            "notification", "notif", "notifications" -> AudioManager.STREAM_NOTIFICATION
+            "call", "voice", "voice_call" -> AudioManager.STREAM_VOICE_CALL
+            else -> AudioManager.STREAM_MUSIC
+        }
+    }
+
+    private fun adjustVolume(delta: Int, mute: Boolean = false, stream: String = "music"): Int {
         val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val streamType = resolveAudioStream(stream)
         if (mute) {
-            am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
-            return am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            am.setStreamVolume(streamType, 0, AudioManager.FLAG_SHOW_UI)
+            return am.getStreamVolume(streamType)
         }
         val direction = when {
             delta > 0 -> AudioManager.ADJUST_RAISE
             delta < 0 -> AudioManager.ADJUST_LOWER
             else -> AudioManager.ADJUST_SAME
         }
-        am.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, 0)
-        return am.getStreamVolume(AudioManager.STREAM_MUSIC)
+        am.adjustStreamVolume(streamType, direction, AudioManager.FLAG_SHOW_UI)
+        return am.getStreamVolume(streamType)
+    }
+
+    private fun setStreamVolumePercent(stream: String, percent: Int): Map<String, Any> {
+        return try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val streamType = resolveAudioStream(stream)
+            val clamped = percent.coerceIn(0, 100)
+            val maxVol = am.getStreamMaxVolume(streamType)
+            val target = ((maxVol * clamped) / 100.0).toInt().coerceIn(0, maxVol)
+            am.setStreamVolume(streamType, target, AudioManager.FLAG_SHOW_UI)
+            mapOf("ok" to true, "stream" to stream, "level" to target, "max" to maxVol, "percent" to clamped)
+        } catch (err: Exception) {
+            mapOf("ok" to false, "error" to (err.message ?: "Failed to set volume"))
+        }
+    }
+
+    private fun setRingerMode(mode: String): String {
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val normalized = mode.lowercase().trim()
+        val targetMode = when {
+            normalized.contains("silent") || normalized.contains("mute") -> AudioManager.RINGER_MODE_SILENT
+            normalized.contains("vibrate") -> AudioManager.RINGER_MODE_VIBRATE
+            else -> AudioManager.RINGER_MODE_NORMAL
+        }
+        if (targetMode == AudioManager.RINGER_MODE_SILENT &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+            !nm.isNotificationPolicyAccessGranted
+        ) {
+            try {
+                val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(intent)
+            } catch (_: Exception) {
+                // ignore
+            }
+            return "NEEDS_DND_PERMISSION"
+        }
+        return try {
+            am.ringerMode = targetMode
+            "OK:$normalized"
+        } catch (err: Exception) {
+            "ERROR:${err.message ?: "Failed to change ringer mode"}"
+        }
+    }
+
+    private fun canWriteSystemSettings(): Boolean {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.System.canWrite(this)
+    }
+
+    private fun setBrightnessPercent(percent: Int): String {
+        if (!canWriteSystemSettings()) {
+            openWriteSettings()
+            return "NEEDS_WRITE_SETTINGS"
+        }
+        return try {
+            val clamped = percent.coerceIn(0, 100)
+            val value = ((clamped / 100.0) * 255.0).toInt().coerceIn(1, 255)
+            Settings.System.putInt(
+                contentResolver,
+                Settings.System.SCREEN_BRIGHTNESS_MODE,
+                Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL,
+            )
+            Settings.System.putInt(
+                contentResolver,
+                Settings.System.SCREEN_BRIGHTNESS,
+                value,
+            )
+            "OK:$clamped"
+        } catch (err: Exception) {
+            "ERROR:${err.message ?: "Failed to set brightness"}"
+        }
+    }
+
+    private fun setAutoBrightness(enabled: Boolean): String {
+        if (!canWriteSystemSettings()) {
+            openWriteSettings()
+            return "NEEDS_WRITE_SETTINGS"
+        }
+        return try {
+            val mode = if (enabled) {
+                Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+            } else {
+                Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+            }
+            Settings.System.putInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, mode)
+            "OK:$enabled"
+        } catch (err: Exception) {
+            "ERROR:${err.message ?: "Failed to update auto-brightness"}"
+        }
+    }
+
+    private fun getBrightnessPercent(): Int {
+        return try {
+            val value = Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS)
+            ((value / 255.0) * 100.0).toInt().coerceIn(0, 100)
+        } catch (_: Exception) {
+            -1
+        }
+    }
+
+    private fun setAutoRotate(enabled: Boolean): String {
+        if (!canWriteSystemSettings()) {
+            openWriteSettings()
+            return "NEEDS_WRITE_SETTINGS"
+        }
+        return try {
+            Settings.System.putInt(
+                contentResolver,
+                Settings.System.ACCELEROMETER_ROTATION,
+                if (enabled) 1 else 0,
+            )
+            "OK:$enabled"
+        } catch (err: Exception) {
+            "ERROR:${err.message ?: "Failed to update auto-rotate"}"
+        }
+    }
+
+    private fun setScreenTimeoutSeconds(seconds: Int): String {
+        if (!canWriteSystemSettings()) {
+            openWriteSettings()
+            return "NEEDS_WRITE_SETTINGS"
+        }
+        return try {
+            val clampedSec = seconds.coerceIn(15, 1800)
+            Settings.System.putInt(
+                contentResolver,
+                Settings.System.SCREEN_OFF_TIMEOUT,
+                clampedSec * 1000,
+            )
+            "OK:$clampedSec"
+        } catch (err: Exception) {
+            "ERROR:${err.message ?: "Failed to update screen timeout"}"
+        }
+    }
+
+    private fun setTimer(seconds: Int, label: String): Boolean {
+        return try {
+            val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+                putExtra(AlarmClock.EXTRA_LENGTH, seconds.coerceAtLeast(1))
+                putExtra(AlarmClock.EXTRA_MESSAGE, label)
+                putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (intent.resolveActivity(packageManager) != null) {
+                startActivity(intent)
+                true
+            } else {
+                false
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun dialNumber(number: String): Boolean {
+        val clean = number.replace(Regex("[^0-9+*#]"), "")
+        if (clean.isEmpty()) return false
+        return try {
+            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$clean")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun openUrl(url: String): Boolean {
+        val clean = url.trim()
+        if (clean.isEmpty()) return false
+        val normalized = if (clean.startsWith("http://") || clean.startsWith("https://")) {
+            clean
+        } else {
+            "https://$clean"
+        }
+        return try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(normalized)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun getBatteryLevel(): Int {

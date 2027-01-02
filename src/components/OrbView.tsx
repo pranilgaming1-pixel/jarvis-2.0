@@ -1,12 +1,15 @@
 import { useState, type FormEvent } from 'react';
-import { ExternalLink, Globe, MicOff, Send } from 'lucide-react';
+import { ExternalLink, Globe, MicOff, MonitorUp, Send, SlidersHorizontal, Square, X } from 'lucide-react';
 import {
   LIVE_VOICE_OPTIONS,
   type LiveConnectionState,
   type LiveVoiceName,
   type LiveWebSource,
 } from '../hooks/useGeminiLiveVoice';
+import type { PhoneActionResult } from '../engine/phoneActions';
 import { JarvisOrbCanvas } from './JarvisOrbCanvas';
+import { PhoneControlPanel } from './PhoneControlPanel';
+import { SkydiveOverlay, type SkydiveCursor, type SkydiveHighlight } from './SkydiveOverlay';
 import type { VoiceState } from '../engine/types';
 
 interface OrbViewProps {
@@ -19,6 +22,15 @@ interface OrbViewProps {
   liveOutputTranscript: string;
   liveSearchingQuery: string | null;
   liveSources: LiveWebSource[];
+  phoneActions: PhoneActionResult[];
+  onRecordPhoneAction: (action: PhoneActionResult) => void;
+  onDismissPhoneAction: (id: string) => void;
+  skydiveActive: boolean;
+  skydiveCaption: string;
+  skydiveHighlights: SkydiveHighlight[];
+  skydiveCursor: SkydiveCursor;
+  onStartSkydive: () => void;
+  onStopSkydive: () => void;
   liveError: string | null;
   liveConfigured: boolean | null;
   onOrbClick: () => void;
@@ -53,12 +65,22 @@ export function OrbView({
   liveOutputTranscript,
   liveSearchingQuery,
   liveSources,
+  phoneActions,
+  onRecordPhoneAction,
+  onDismissPhoneAction,
+  skydiveActive,
+  skydiveCaption,
+  skydiveHighlights,
+  skydiveCursor,
+  onStartSkydive,
+  onStopSkydive,
   liveError,
   liveConfigured,
   onOrbClick,
   onLiveSendText,
 }: OrbViewProps) {
   const [textDraft, setTextDraft] = useState('');
+  const [showPhonePanel, setShowPhonePanel] = useState(false);
 
   const orbVoiceState: VoiceState =
     liveState === 'speaking'
@@ -80,8 +102,8 @@ export function OrbView({
       : liveState === 'searching' && liveSearchingQuery
         ? `Looking up: “${liveSearchingQuery}”`
         : liveActive
-          ? 'Live internet access enabled · speak naturally or interrupt anytime'
-          : 'Real-time voice with live Google Search access';
+          ? 'Say “Start Skydive”, “Open WhatsApp”, “Wi-Fi settings”, or ask anything'
+          : 'Voice assistant for phone apps, settings, screen control & live search';
 
   const handleSubmitText = (event: FormEvent) => {
     event.preventDefault();
@@ -128,6 +150,46 @@ export function OrbView({
           )}
         </div>
 
+        {phoneActions.length > 0 && (
+          <div className="mt-4 flex w-full max-w-sm flex-col gap-2">
+            {phoneActions.map((action) => (
+              <div
+                key={action.id}
+                className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.1] bg-[#1C1D20] px-3.5 py-2.5"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-medium text-[#E3E3E3]">
+                    {action.title}
+                  </p>
+                  <p className="truncate text-[11px] text-[#8E8E93]">
+                    {action.detail}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {action.launchUrl && (
+                    <a
+                      href={action.launchUrl}
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#7B61FF] px-2.5 py-1.5 text-[11px] font-medium text-white transition-colors hover:bg-[#6A4FF0]"
+                    >
+                      Open
+                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onDismissPhoneAction(action.id)}
+                    aria-label={`Dismiss ${action.title}`}
+                    className="rounded-md p-1 text-[#71717A] transition-colors hover:bg-white/[0.06] hover:text-[#E3E3E3]"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
         {liveSources.length > 0 && (
           <div className="mt-4 flex w-full max-w-sm flex-col gap-1.5 border-t border-white/[0.08] pt-3">
             <p className="flex items-center justify-center gap-1.5 text-[11px] font-medium text-[#8E8E93]">
@@ -160,7 +222,7 @@ export function OrbView({
         </p>
 
         <div className="mt-6 flex w-full max-w-sm flex-col gap-3">
-          <div className="flex items-center justify-center gap-3 text-xs text-[#A1A1AA]">
+          <div className="flex flex-wrap items-center justify-center gap-2.5 text-xs text-[#A1A1AA]">
             <label htmlFor="live-voice-select" className="text-[#8E8E93]">
               Voice
             </label>
@@ -177,6 +239,43 @@ export function OrbView({
                 </option>
               ))}
             </select>
+
+            <button
+              type="button"
+              onClick={() => setShowPhonePanel((prev) => !prev)}
+              aria-expanded={showPhonePanel}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
+                showPhonePanel
+                  ? 'border-[#7B61FF]/60 bg-[#7B61FF]/15 text-[#EAE6FF]'
+                  : 'border-white/[0.12] bg-[#1E1F20] text-[#E3E3E3] hover:border-white/[0.24]'
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+              Apps & Settings
+            </button>
+
+            <button
+              type="button"
+              onClick={skydiveActive ? onStopSkydive : onStartSkydive}
+              aria-pressed={skydiveActive}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
+                skydiveActive
+                  ? 'border-[#EA4335]/70 bg-[#EA4335]/20 text-[#FCA5A5] hover:bg-[#EA4335]/30'
+                  : 'border-white/[0.12] bg-[#1E1F20] text-[#E3E3E3] hover:border-[#4FC3F7]/50 hover:text-white'
+              }`}
+            >
+              {skydiveActive ? (
+                <>
+                  <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+                  Stop Skydive
+                </>
+              ) : (
+                <>
+                  <MonitorUp className="h-3.5 w-3.5" aria-hidden="true" />
+                  Watch Screen
+                </>
+              )}
+            </button>
 
             {liveActive && (
               <button
@@ -196,7 +295,7 @@ export function OrbView({
                 type="text"
                 value={textDraft}
                 onChange={(e) => setTextDraft(e.target.value)}
-                placeholder="Ask anything live..."
+                placeholder="Open YouTube, Wi-Fi settings, or ask..."
                 className="flex-1 rounded-lg border border-white/[0.12] bg-[#1E1F20] px-3 py-2 text-xs text-[#E3E3E3] placeholder-[#71717A] outline-none focus:border-[#7B61FF]"
               />
               <button
@@ -209,7 +308,21 @@ export function OrbView({
             </form>
           )}
         </div>
+
+        {showPhonePanel && (
+          <PhoneControlPanel
+            onActionResult={onRecordPhoneAction}
+            onClose={() => setShowPhonePanel(false)}
+          />
+        )}
       </div>
+      <SkydiveOverlay
+        active={skydiveActive}
+        caption={skydiveCaption}
+        highlights={skydiveHighlights}
+        cursor={skydiveCursor}
+        onStop={onStopSkydive}
+      />
     </section>
   );
 }

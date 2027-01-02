@@ -196,6 +196,69 @@ class PhonePlaybook {
         <String, String>{'action': 'tap_text', 'target': '<label>'},
       ],
     ),
+    PhoneSkillEntry(
+      intentKey: 'set_brightness',
+      description: 'Set screen brightness directly (0-100%) or toggle auto-brightness.',
+      steps: <Map<String, String>>[
+        <String, String>{'action': 'command', 'target': 'set brightness to 50'},
+      ],
+    ),
+    PhoneSkillEntry(
+      intentKey: 'set_volume_percent',
+      description: 'Set media, ring, alarm, notification, or call volume directly (0-100%).',
+      steps: <Map<String, String>>[
+        <String, String>{'action': 'command', 'target': 'set volume to 50'},
+      ],
+    ),
+    PhoneSkillEntry(
+      intentKey: 'set_ringer_mode',
+      description: 'Switch phone ringer between normal, vibrate, and silent modes.',
+      steps: <Map<String, String>>[
+        <String, String>{'action': 'command', 'target': 'vibrate mode'},
+      ],
+    ),
+    PhoneSkillEntry(
+      intentKey: 'set_auto_rotate',
+      description: 'Enable or disable screen auto-rotation directly.',
+      steps: <Map<String, String>>[
+        <String, String>{'action': 'command', 'target': 'turn on auto rotate'},
+      ],
+    ),
+    PhoneSkillEntry(
+      intentKey: 'set_timer',
+      description: 'Start a countdown timer via Android AlarmClock.ACTION_SET_TIMER.',
+      steps: <Map<String, String>>[
+        <String, String>{'action': 'command', 'target': 'set timer for 5 minutes'},
+      ],
+    ),
+    PhoneSkillEntry(
+      intentKey: 'dial_number',
+      description: 'Open the Android dialer pre-filled with a phone number.',
+      steps: <Map<String, String>>[
+        <String, String>{'action': 'command', 'target': 'dial <number>'},
+      ],
+    ),
+    PhoneSkillEntry(
+      intentKey: 'open_nfc_settings',
+      description: 'Open NFC settings via Settings.ACTION_NFC_SETTINGS.',
+      steps: <Map<String, String>>[
+        <String, String>{'action': 'open_setting', 'target': 'nfc'},
+      ],
+    ),
+    PhoneSkillEntry(
+      intentKey: 'open_cast_settings',
+      description: 'Open Cast / wireless display settings.',
+      steps: <Map<String, String>>[
+        <String, String>{'action': 'open_setting', 'target': 'cast'},
+      ],
+    ),
+    PhoneSkillEntry(
+      intentKey: 'open_vpn_settings',
+      description: 'Open VPN settings via Settings.ACTION_VPN_SETTINGS.',
+      steps: <Map<String, String>>[
+        <String, String>{'action': 'open_setting', 'target': 'vpn'},
+      ],
+    ),
   ];
 
   const PhonePlaybook();
@@ -238,7 +301,10 @@ class PhonePlaybook {
     if (RegExp(r'\b(apps settings|app settings|installed apps|manage apps)\b').hasMatch(norm)) {
       return 'apps';
     }
-    if (RegExp(r'\b(set (?:an )?alarm|open alarm|alarms)\b').hasMatch(norm)) return 'alarm';
+    if (RegExp(r'\b(set (?:an )?alarm|open alarm|alarms|timer)\b').hasMatch(norm)) return 'alarm';
+    if (RegExp(r'\bnfc\b').hasMatch(norm)) return 'nfc';
+    if (RegExp(r'\b(cast|screen mirror|mirroring)\b').hasMatch(norm)) return 'cast';
+    if (RegExp(r'\bvpn\b').hasMatch(norm)) return 'vpn';
     if (RegExp(r'\bopen settings\b').hasMatch(norm)) return 'settings';
     return null;
   }

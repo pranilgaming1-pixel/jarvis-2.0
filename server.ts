@@ -73,10 +73,219 @@ const GET_CURRENT_DATETIME_TOOL: FunctionDeclaration = {
   },
 };
 
+const OPEN_PHONE_APP_TOOL: FunctionDeclaration = {
+  name: 'open_phone_app',
+  description:
+    'Opens an app on the user\'s phone (e.g., WhatsApp, YouTube, Instagram, Spotify, Gmail, Google Maps, ' +
+    'Chrome, Camera, Phone, Messages, Clock, Calculator, Files, Play Store, Telegram, Snapchat, Discord, ' +
+    'Settings, or any Android package name). Always call this tool when the user asks to open or launch an app.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      app_name: {
+        type: Type.STRING,
+        description: 'Name of the phone app or Android package name to open.',
+      },
+      search_query: {
+        type: Type.STRING,
+        description: 'Optional search query to pass into apps like YouTube or Google Maps.',
+      },
+    },
+    required: ['app_name'],
+  },
+};
+
+const OPEN_PHONE_SETTING_TOOL: FunctionDeclaration = {
+  name: 'open_phone_setting',
+  description:
+    'Opens a specific Android phone settings screen or quick panel (e.g., Wi-Fi, Internet Panel, Bluetooth, ' +
+    'Hotspot, Mobile Data, Airplane Mode, Display & Brightness, Dark Mode, Sound & Volume, Volume Panel, ' +
+    'Do Not Disturb, Battery, Location/GPS, NFC, Cast, VPN, Apps, Notifications, Privacy/Permissions, ' +
+    'Accessibility, Storage, Security, Date & Time, Language, Developer Options, About Phone, or All Settings).',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      setting_name: {
+        type: Type.STRING,
+        description: 'The phone setting screen to open or control.',
+      },
+    },
+    required: ['setting_name'],
+  },
+};
+
+const CONTROL_PHONE_HARDWARE_TOOL: FunctionDeclaration = {
+  name: 'control_phone_hardware',
+  description:
+    'Controls supported phone hardware and actions directly from the browser (flashlight/torch on or off, ' +
+    'real battery status check, phone vibration, dial a phone number, compose an SMS, or open a URL).',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      action: {
+        type: Type.STRING,
+        description: 'One of: torch_on, torch_off, battery_status, vibrate, dial_number, send_sms, open_url.',
+      },
+      value: {
+        type: Type.STRING,
+        description: 'Optional phone number (for dial_number/send_sms) or URL (for open_url).',
+      },
+      message: {
+        type: Type.STRING,
+        description: 'Optional SMS message body for send_sms.',
+      },
+    },
+    required: ['action'],
+  },
+};
+
+const TAP_POINT_TOOL: FunctionDeclaration = {
+  name: 'tap_point',
+  description:
+    'Smoothly moves the visible virtual cursor to normalized coordinates (x_norm, y_norm from 0.0 to 1.0), flashes a ripple, and dispatches a 50ms tap.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      x_norm: { type: Type.NUMBER, description: 'Horizontal normalized coordinate (0.0 left to 1.0 right).' },
+      y_norm: { type: Type.NUMBER, description: 'Vertical normalized coordinate (0.0 top to 1.0 bottom).' },
+    },
+    required: ['x_norm', 'y_norm'],
+  },
+};
+
+const DOUBLE_TAP_TOOL: FunctionDeclaration = {
+  name: 'double_tap',
+  description:
+    'Moves the visible virtual cursor to (x_norm, y_norm) and dispatches two 50ms taps 100ms apart.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      x_norm: { type: Type.NUMBER, description: 'Horizontal normalized coordinate (0.0 left to 1.0 right).' },
+      y_norm: { type: Type.NUMBER, description: 'Vertical normalized coordinate (0.0 top to 1.0 bottom).' },
+    },
+    required: ['x_norm', 'y_norm'],
+  },
+};
+
+const LONG_PRESS_TOOL: FunctionDeclaration = {
+  name: 'long_press',
+  description:
+    'Moves the visible virtual cursor to (x_norm, y_norm) and dispatches a press (default 600ms).',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      x_norm: { type: Type.NUMBER, description: 'Horizontal normalized coordinate (0.0 left to 1.0 right).' },
+      y_norm: { type: Type.NUMBER, description: 'Vertical normalized coordinate (0.0 top to 1.0 bottom).' },
+      duration_ms: { type: Type.NUMBER, description: 'Press duration in milliseconds (default 600).' },
+    },
+    required: ['x_norm', 'y_norm'],
+  },
+};
+
+const DRAG_OR_SWIPE_TOOL: FunctionDeclaration = {
+  name: 'drag_or_swipe',
+  description:
+    'Moves the visible virtual cursor along a smooth path from (x1, y1) to (x2, y2) while dispatching a drag or swipe gesture.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      x1: { type: Type.NUMBER, description: 'Start horizontal normalized coordinate (0.0 to 1.0).' },
+      y1: { type: Type.NUMBER, description: 'Start vertical normalized coordinate (0.0 to 1.0).' },
+      x2: { type: Type.NUMBER, description: 'End horizontal normalized coordinate (0.0 to 1.0).' },
+      y2: { type: Type.NUMBER, description: 'End vertical normalized coordinate (0.0 to 1.0).' },
+      duration_ms: { type: Type.NUMBER, description: 'Gesture duration in milliseconds (default 350).' },
+    },
+    required: ['x1', 'y1', 'x2', 'y2'],
+  },
+};
+
+const TYPE_TEXT_TOOL: FunctionDeclaration = {
+  name: 'type_text',
+  description: 'Types text into the currently focused input field and optionally presses Enter/Search.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      text: { type: Type.STRING, description: 'Text to type into the active field.' },
+      press_enter: { type: Type.BOOLEAN, description: 'Whether to press Enter/Search after typing (default false).' },
+    },
+    required: ['text'],
+  },
+};
+
+const SCROLL_SCREEN_TOOL: FunctionDeclaration = {
+  name: 'scroll_screen',
+  description: 'Performs a smooth swipe on the screen during Skydive.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      direction: { type: Type.STRING, description: 'Swipe direction: up, down, left, or right.' },
+    },
+    required: ['direction'],
+  },
+};
+
+const HIGHLIGHT_ELEMENT_TOOL: FunctionDeclaration = {
+  name: 'highlight_element',
+  description:
+    'Draws a glowing touch-pass-through highlight circle and text label on top of the screen without clicking, to guide the user where to tap.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      x_norm: { type: Type.NUMBER, description: 'Horizontal center coordinate (0.0 to 1.0).' },
+      y_norm: { type: Type.NUMBER, description: 'Vertical center coordinate (0.0 to 1.0).' },
+      label: { type: Type.STRING, description: 'Short label shown next to the highlight ring.' },
+    },
+    required: ['x_norm', 'y_norm', 'label'],
+  },
+};
+
+const CLEAR_ANNOTATIONS_TOOL: FunctionDeclaration = {
+  name: 'clear_annotations',
+  description: 'Clears all highlight circles and labels currently drawn on the Skydive annotation overlay.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {},
+  },
+};
+
+const START_SKYDIVE_TOOL: FunctionDeclaration = {
+  name: 'start_skydive',
+  description:
+    'Starts Skydive live screen sharing and floating overlay HUD when the user says "start skydive" or "watch my screen".',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {},
+  },
+};
+
+const STOP_SKYDIVE_TOOL: FunctionDeclaration = {
+  name: 'stop_skydive',
+  description:
+    'Immediately stops Skydive screen sharing, removes the overlay, cancels pending actions, and clears annotations.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {},
+  },
+};
+
 const SYSTEM_INSTRUCTION =
-  'You are JARVIS, a calm, sharp, real-time voice assistant with live internet access. ' +
+  'You are JARVIS, a calm, sharp, real-time voice assistant with live internet access, phone control, and Skydive live screen control. ' +
   'Keep spoken replies natural, concise, and direct (1 to 3 sentences unless asked for detail). ' +
   'Never read out markdown symbols, URLs, or bullet formatting. ' +
+  'When the user says "start skydive" or "watch my screen", call start_skydive immediately. ' +
+  'When the user says "stop" or "stop skydive", call stop_skydive immediately and stop speaking. ' +
+  'While Skydive screen frames are streaming, you can see the user\'s screen: call highlight_element(x_norm, y_norm, label) to point out buttons, ' +
+  'clear_annotations() when moving to a new step, tap_point(x_norm, y_norm) to tap, double_tap(x_norm, y_norm) to double-tap, ' +
+  'long_press(x_norm, y_norm, duration_ms) to long-press, drag_or_swipe(x1, y1, x2, y2, duration_ms) to drag or swipe, ' +
+  'type_text(text, press_enter) to type, and scroll_screen(direction) to scroll. ' +
+  'Whenever the user asks to open an app on their phone (like WhatsApp, YouTube, Instagram, Spotify, Camera, Settings), ' +
+  'always call open_phone_app immediately before replying. ' +
+  'Whenever the user asks to open or adjust a phone setting (Wi-Fi, Bluetooth, Hotspot, Mobile Data, Airplane Mode, ' +
+  'Display/Brightness, Dark Mode, Sound/Volume, Do Not Disturb, Battery, Location, NFC, Cast, VPN, Apps, Notifications, ' +
+  'Privacy, Accessibility, Storage, Security, Date & Time, Language, Developer Options), ' +
+  'always call open_phone_setting immediately before replying. ' +
+  'Whenever the user asks for flashlight/torch, battery level, vibration, dialing a number, sending an SMS, or opening a website, ' +
+  'always call control_phone_hardware immediately before replying. ' +
   'For any question about current events, officeholders ("who is the prime minister/president/CEO"), ' +
   'recent facts, news, weather, prices, scores, or anything that could have changed after training, ' +
   'always call search_internet first so your answer is grounded in live Google Search results. ' +
@@ -461,7 +670,7 @@ async function startServer(): Promise<void> {
   }
 
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024 });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
 
   server.on('upgrade', (req, socket, head) => {
     let pathname = '';
@@ -524,6 +733,43 @@ async function startServer(): Promise<void> {
     clientWs.on('close', cleanup);
     clientWs.on('error', cleanup);
 
+    const pendingClientTools = new Map<
+      string,
+      { resolve: (value: Record<string, unknown>) => void; timer: ReturnType<typeof setTimeout> }
+    >();
+    let activeToolCalls = 0;
+    let toolGeneration = 0;
+
+    const cancelPendingTools = () => {
+      toolGeneration++;
+      activeToolCalls = 0;
+      for (const [, entry] of pendingClientTools) {
+        clearTimeout(entry.timer);
+        entry.resolve({ cancelled: true, reason: 'instant_stop_override' });
+      }
+      pendingClientTools.clear();
+    };
+
+    const requestClientPhoneAction = (
+      callId: string,
+      actionName: string,
+      args: Record<string, unknown>
+    ): Promise<Record<string, unknown>> => {
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          pendingClientTools.delete(callId);
+          resolve({ status: 'sent_to_device', note: 'Action card displayed on screen.' });
+        }, 4500);
+        pendingClientTools.set(callId, { resolve, timer });
+        sendJson(clientWs, {
+          type: 'phone_action',
+          callId,
+          action: actionName,
+          args,
+        });
+      });
+    };
+
     const sessionPromise = liveAi.live.connect({
       model: LIVE_MODEL,
       config: {
@@ -535,7 +781,23 @@ async function startServer(): Promise<void> {
         },
         tools: [
           {
-            functionDeclarations: [SEARCH_INTERNET_TOOL, GET_CURRENT_DATETIME_TOOL],
+            functionDeclarations: [
+              SEARCH_INTERNET_TOOL,
+              GET_CURRENT_DATETIME_TOOL,
+              OPEN_PHONE_APP_TOOL,
+              OPEN_PHONE_SETTING_TOOL,
+              CONTROL_PHONE_HARDWARE_TOOL,
+              TAP_POINT_TOOL,
+              DOUBLE_TAP_TOOL,
+              LONG_PRESS_TOOL,
+              DRAG_OR_SWIPE_TOOL,
+              TYPE_TEXT_TOOL,
+              SCROLL_SCREEN_TOOL,
+              HIGHLIGHT_ELEMENT_TOOL,
+              CLEAR_ANNOTATIONS_TOOL,
+              START_SKYDIVE_TOOL,
+              STOP_SKYDIVE_TOOL,
+            ],
           },
         ],
         inputAudioTranscription: {},
@@ -599,6 +861,44 @@ async function startServer(): Promise<void> {
                     if (!closed) {
                       sendJson(clientWs, { type: 'search_done' });
                     }
+                  }
+                }
+
+                if (
+                  call.name === 'open_phone_app' ||
+                  call.name === 'open_phone_setting' ||
+                  call.name === 'control_phone_hardware' ||
+                  call.name === 'tap_point' ||
+                  call.name === 'double_tap' ||
+                  call.name === 'long_press' ||
+                  call.name === 'drag_or_swipe' ||
+                  call.name === 'type_text' ||
+                  call.name === 'scroll_screen' ||
+                  call.name === 'highlight_element' ||
+                  call.name === 'clear_annotations' ||
+                  call.name === 'start_skydive' ||
+                  call.name === 'stop_skydive'
+                ) {
+                  const args = (call.args ?? {}) as Record<string, unknown>;
+                  const callId = call.id || `${call.name}_${Date.now()}`;
+                  const gen = toolGeneration;
+                  activeToolCalls++;
+                  try {
+                    const clientResult = await requestClientPhoneAction(callId, call.name, args);
+                    if (gen !== toolGeneration) {
+                      return {
+                        id: call.id,
+                        name: call.name,
+                        response: { cancelled: true, reason: 'instant_stop_override' },
+                      };
+                    }
+                    return {
+                      id: call.id,
+                      name: call.name,
+                      response: clientResult,
+                    };
+                  } finally {
+                    activeToolCalls = Math.max(0, activeToolCalls - 1);
                   }
                 }
 
@@ -690,16 +990,40 @@ async function startServer(): Promise<void> {
         .then((session) => {
           if (closed) return;
           if (parsed.type === 'audio' && typeof parsed.data === 'string') {
+            if (activeToolCalls > 0) {
+              return;
+            }
             if (parsed.data.length === 0 || parsed.data.length > MAX_AUDIO_BASE64_CHARS) {
               return;
             }
             session.sendRealtimeInput({
               audio: { data: parsed.data, mimeType: 'audio/pcm;rate=16000' },
             });
+          } else if (parsed.type === 'screen_frame' && typeof parsed.data === 'string') {
+            if (parsed.data.length === 0 || parsed.data.length > 900_000) {
+              return;
+            }
+            session.sendRealtimeInput({
+              video: { data: parsed.data, mimeType: 'image/jpeg' },
+            });
+          } else if (parsed.type === 'instant_stop') {
+            cancelPendingTools();
+            sendJson(clientWs, { type: 'interrupted' });
           } else if (parsed.type === 'text' && typeof parsed.text === 'string') {
             const cleanText = parsed.text.trim().slice(0, MAX_TEXT_CHARS);
             if (!cleanText) return;
             session.sendRealtimeInput({ text: cleanText });
+          } else if (parsed.type === 'tool_result' && typeof parsed.callId === 'string') {
+            const pending = pendingClientTools.get(parsed.callId);
+            if (pending) {
+              clearTimeout(pending.timer);
+              pendingClientTools.delete(parsed.callId);
+              const resultObj =
+                parsed.result && typeof parsed.result === 'object'
+                  ? (parsed.result as Record<string, unknown>)
+                  : { status: 'ok' };
+              pending.resolve(resultObj);
+            }
           }
         })
         .catch(() => {
